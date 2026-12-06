@@ -1,0 +1,270 @@
+# plumb
+
+**Deterministic checks for changes made by AI coding agents.**
+One binary. No LLM. No network. An evidence record on every run.
+
+> **Status: pre-alpha.** Four rules ship today. Rule names, output fields and
+> the policy format may still change.
+
+AI agents write code faster than people can review it. `plumb` inspects the
+change itself (your `git diff`, including uncommitted and untracked files) and
+reports only what it can prove: edits to files that control your build, CI,
+packages or agent permissions, and changes in areas that need a named owner.
+New and changed NuGet packages and package sources are checked too. Weakened tests and domain
+checks are next; see [ROADMAP.md](ROADMAP.md).
+
+Every finding comes from a rule you can read. Nothing is guessed and nothing
+leaves your machine.
+
+## Quick start
+
+```sh
+cargo build --release
+./target/release/plumb check --base main
+```
+
+Run it anywhere inside a git repository. `plumb` compares your working tree
+with the merge-base of `--base` and `HEAD`.
+
+```
+$ plumb check --base main
+error[risky-file] .github/workflows/ci.yml  #e366fe0b
+    file modified: CI workflows run with repository secrets and permissions
+error[protected-path] src/Pricing/Motor/Rates.cs  #61d5105a
+    file modified in a protected area (owner: Head of Pricing): Rating engine: changes affect customer premiums
+warning[risky-file] global.json  #7c16b7b4
+    file modified: pins the SDK and can pull MSBuild SDKs that run during project evaluation
+
+2 error(s), 1 warning(s), 0 info
+```
+
+## Options
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--base <ref>` | default branch | Ref to compare against: `origin/HEAD` if known, else `main`, `master`, `origin/main`, `origin/master` |
+| `--format human\|json` | `human` | Output format |
+| `--fail-on info\|warning\|error` | `error` | Lowest severity that fails the run |
+| `--policy <file>` | `plumb.toml` at the merge-base | Use this policy file instead |
+| `--evidence <file>` | none | Also write the JSON evidence report |
+| `--record` | off | Append this run to the local run log (also on with `PLUMB_RECORD=1`); see [Improving plumb with your own data](#improving-plumb-with-your-own-data) |
+| `--data-dir <dir>` | `plumb` inside the git directory | Where the run log and labels live |
+
+Other commands: `plumb label <id>... --as useful|noise|expected` and
+`plumb stats [--format human|json] [--include-names]`.
+
+Exit codes: `0` clean, `1` findings at or above `--fail-on`, `2` tool error.
+
+## Policy
+
+Copy `plumb.example.toml` to `plumb.toml` in the repository root.
+
+```toml
+[[protected]]
+path = "src/Pricing/**"
+owner = "Head of Pricing"
+reason = "Rating engine: changes affect customer premiums"
+severity = "error"   # info | warning (default) | error
+```
+
+- The policy is read from the **merge-base commit**, so a change cannot weaken
+  the policy it is being checked against.
+- `plumb.toml` is itself flagged as a risky file whenever it changes.
+- Unknown keys are rejected: a typo must fail loudly, not disable a rule.
+- A policy that does not exist at the merge-base (first adoption) is read
+  from the working tree; `policy.source` in the evidence says which was used.
+
+```toml
+[nuget]
+allow = ["Contoso.Internal.Pricing"]   # approved: info instead of warning
+block = ["Some.Banned.Package"]        # error whenever added or changed
+watch = ["Contoso.Internal.Claims"]    # your own IDs: imitations of them are reported
+allowed_sources = ["https://api.nuget.org/v3/index.json"]  # any other new source is an error
+```
+
+## Evidence
+
+`--evidence plumb-evidence.json` writes a record you can keep as a CI artifact:
+
+```json
+{
+  "version": 1,
+  "tool": { "name": "plumb", "version": "0.1.0" },
+  "generated_at_unix": 1796000000,
+  "git": { "base": "main", "merge_base": "9f2c...", "head": "4be1..." },
+  "policy": { "source": "base", "sha256": "..." },
+  "summary": { "errors": 2, "warnings": 1, "info": 0 },
+  "findings": [
+    { "rule": "risky-file", "severity": "error",
+      "file": ".github/workflows/ci.yml", "line": null, "message": "..." }
+  ]
+}
+```
+
+`policy.source` is `explicit`, `base`, `worktree` or `none`. The record is not
+signed yet (see the roadmap).
+
+## Rules
+
+| Rule | Status | What it catches |
+|---|---|---|
+| `risky-file` | shipped | Changes to agent config (`.claude/`, `.mcp.json`, `.cursor/`), editor tasks, CI (GitHub Actions, GitLab CI, Azure Pipelines, Jenkinsfile), package config (`.npmrc`, `.yarnrc.yml`, `.pnpmfile.cjs`, `nuget.config`), MSBuild (`Directory.Build.props/targets`), `.config/dotnet-tools.json`, `global.json`, `Directory.Packages.props`, git hooks, and `plumb.toml` |
+| `protected-path` | shipped | Changes under paths the policy assigns to a named owner |
+| `nuget-package` | shipped | New or changed NuGet packages in `.csproj`, `.fsproj`, `.vbproj`, `.props`, `.targets`: blocked, non-ASCII and look-alike names, floating versions, downgrades |
+| `nuget-source` | shipped | New package sources in `nuget.config`: not in `allowed_sources`, plain `http://`, local folders, cleartext passwords |
+| `weakened-test` | next | Skipped or removed tests and assertions (C#) |
+| `money-type`, `time-handling`, `rounding` | planned | Domain invariants in configured paths |
+| `personal-data` | planned | Personal data in test fixtures |
+
+### `nuget-package` in detail
+
+Compares package items (`PackageReference`, `PackageVersion`,
+`GlobalPackageReference`) in every changed project or MSBuild file with the
+same file at the merge-base commit.
+
+| Situation | Severity |
+|---|---|
+| package is in `[nuget] block` | error |
+| package ID contains non-ASCII characters (homoglyphs) | error |
+| new package that looks like a popular one (`Newtonsoft.Jsonn`) | warning |
+| new package that no project in the repository used at the base | warning |
+| floating version (`1.*`) | warning |
+| version downgrade | warning |
+| new package that is in `[nuget] allow` or already used elsewhere | info |
+| version upgrade or other version change | info |
+
+Limits you should know about:
+
+- The look-alike list (`data/popular-nuget.txt`) is hand-curated, not a
+  download ranking. Edit it and rebuild.
+- Families of names that differ by one letter (for example `AWSSDK.SQS` and
+  `AWSSDK.SNS`) can trigger false look-alike warnings; add them to `allow`.
+- Versions from MSBuild properties (`$(Foo)`) are compared as text, not
+  resolved. Removed packages are not reported.
+- Known vulnerabilities are out of scope: use `dotnet list package --vulnerable`.
+- `Directory.Packages.props` is reported by `risky-file` as info only, because
+  this rule gives the per-package detail.
+
+### `nuget-source` in detail
+
+Compares the `nuget.config` in the working tree with the one at the merge-base
+commit and reports each *new* package source:
+
+| Situation | Severity |
+|---|---|
+| source is in `[nuget] allowed_sources` | info |
+| `allowed_sources` is set and the source is not in it | error |
+| plain `http://` (other than localhost) | error |
+| local or network folder | warning |
+| any other new source | warning |
+| new `ClearTextPassword` (not a `%ENV_VAR%` placeholder) | error |
+
+The password is never copied into messages, evidence or the run log, and
+`user:password@` in a source URL is masked. Not covered yet:
+`packageSourceMapping`, removed sources, and sources inherited from a parent
+`nuget.config`. `risky-file` still flags every `nuget.config` change as an
+error; this rule explains why.
+
+## Improving plumb with your own data
+
+False positives decide whether a tool like this survives. plumb can keep a
+local log of its runs and your verdicts, and summarise them:
+
+```sh
+plumb check --record            # or: export PLUMB_RECORD=1  ($env:PLUMB_RECORD = "1" in PowerShell)
+plumb stats                     # terminal view; lists unlabeled findings with ids
+plumb label a1b2c3d4 --as noise --note "our own workflow"
+plumb stats --format json       # counts only: safe to paste into a chat or ticket
+```
+
+`plumb check` prints each finding's id (`#a1b2c3d4`). It is a fingerprint of
+the finding's code, file and subject, so the same issue keeps its id across
+runs and ignores line numbers. Labels: `useful` (a real problem), `noise`
+(a false positive), `expected` (correct but you accept it).
+
+What is stored, and where: two JSON Lines files, `runs.jsonl` and
+`labels.jsonl`, in `plumb/` inside the repository's git directory (shared by
+worktrees, never part of a change). Nothing is sent anywhere; recording is off
+unless you ask for it.
+
+| File | Holds | Never holds |
+|---|---|---|
+| `runs.jsonl` | time, tool version, base and head, policy source, files changed, duration, exit code, and per finding: id, rule, code, severity, file, subject | messages, file contents, passwords |
+| `labels.jsonl` | finding id, your label, optional note | |
+
+`plumb stats --format json` is redacted by default: counts per finding code,
+noise rate, timings and dates, with no file paths, package names, URLs or ids.
+Add `--include-names` only if you are comfortable sharing them. The
+`code` column shows which heuristic produced a finding (for example
+`nuget.lookalike-edit` versus `nuget.lookalike-confusable`), so a noisy
+heuristic can be tuned or switched off on evidence rather than a hunch.
+
+## Use in CI
+
+`plumb` needs full history to find the merge-base.
+
+**GitHub Actions**
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    fetch-depth: 0
+- run: plumb check --base origin/${{ github.base_ref }} --evidence plumb-evidence.json
+- uses: actions/upload-artifact@v4
+  if: always()
+  with:
+    name: plumb-evidence
+    path: plumb-evidence.json
+```
+
+**Azure Pipelines**
+
+```yaml
+steps:
+  - checkout: self
+    fetchDepth: 0
+  - script: plumb check --base origin/main --evidence $(Build.ArtifactStagingDirectory)/plumb-evidence.json
+  - task: PublishPipelineArtifact@1
+    condition: always()
+    inputs:
+      targetPath: $(Build.ArtifactStagingDirectory)/plumb-evidence.json
+      artifact: plumb-evidence
+```
+
+Binary releases are not published yet; build from source for now.
+
+## Using it with agents
+
+`plumb check --format json` plus the exit code is all an agent needs to see
+what it broke and fix it. Ready-made hook examples are on the roadmap. Check
+your agent's hook exit-code conventions before wiring it in, because some
+agents treat particular exit codes as blocking.
+
+## What plumb is not
+
+- **Not an LLM reviewer.** It does not judge design or logic.
+- **Not a vulnerability scanner.** Use your package manager's audit tooling for known CVEs.
+- **Not a sandbox.** It inspects changes; it does not contain a running agent.
+- **Not proof of correctness.** A clean run means no rule fired.
+- **Not a compliance certificate.** It provides controls and evidence for your own process.
+
+## Development
+
+```sh
+cargo test
+```
+
+`tests/e2e.rs` runs the real binary against temporary git repositories, so
+`git` must be on `PATH`.
+
+To build, test and capture the complete compiler and test output in one file
+(handy for reporting a failure): `./scripts/verify.sh`, or on Windows
+`powershell -File scripts\verify.ps1`. Both write `verify-output.txt`.
+
+Add a rule by implementing `Rule` in `src/rules/` and registering it in
+`src/rules/mod.rs`. Prefer a warning over an error whenever a rule cannot be
+sure.
+
+## License
+
+MIT

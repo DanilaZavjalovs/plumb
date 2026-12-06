@@ -1,0 +1,30 @@
+# Copy to plumb.toml in the repository root.
+#
+# The policy is read from the merge-base commit, so a change cannot weaken
+# the policy it is being checked against. plumb.toml itself is also
+# flagged as a risky file whenever it changes.
+
+# Changes under these paths need sign-off from the named owner.
+# severity: "info" | "warning" (default) | "error"
+
+[[protected]]
+path = "src/Pricing/**"
+owner = "Head of Pricing"
+reason = "Rating engine: changes affect customer premiums"
+severity = "error"
+
+[[protected]]
+path = "src/Claims/Settlement/**"
+owner = "Head of Claims"
+
+# NuGet packages (rule `nuget-package`). IDs are case-insensitive.
+[nuget]
+# Approved packages: reported as info when added, never as look-alikes.
+allow = ["Contoso.Internal.Pricing"]
+# Must not be added or changed (error).
+block = ["Some.Banned.Package"]
+# Your own package IDs: a new package that imitates one of them is reported.
+watch = ["Contoso.Internal.Claims"]
+# Approved package sources (rule `nuget-source`). Once this list is set, any
+# other new source in nuget.config is an error.
+allowed_sources = ["https://api.nuget.org/v3/index.json"]
