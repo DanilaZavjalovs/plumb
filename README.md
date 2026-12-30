@@ -84,7 +84,8 @@ allowed_sources = ["https://api.nuget.org/v3/index.json"]  # any other new sourc
 
 ## Evidence
 
-`--evidence plumb-evidence.json` writes a record you can keep as a CI artifact:
+`--evidence plumb-evidence.json` writes a record you can keep as a CI artifact
+(only the first of the three findings is shown here):
 
 ```json
 {
@@ -95,8 +96,9 @@ allowed_sources = ["https://api.nuget.org/v3/index.json"]  # any other new sourc
   "policy": { "source": "base", "sha256": "..." },
   "summary": { "errors": 2, "warnings": 1, "info": 0 },
   "findings": [
-    { "rule": "risky-file", "severity": "error",
-      "file": ".github/workflows/ci.yml", "line": null, "message": "..." }
+    { "id": "e366fe0b787b", "rule": "risky-file", "code": "risky-file",
+      "severity": "error", "file": ".github/workflows/ci.yml", "line": null,
+      "subject": ".github/workflows/", "message": "..." }
   ]
 }
 ```
@@ -272,4 +274,4 @@ sure.
 
 ## License
 
-MIT
+MIT, see [LICENSE](LICENSE).

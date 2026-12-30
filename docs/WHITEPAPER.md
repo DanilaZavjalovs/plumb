@@ -67,7 +67,8 @@ The gap: deterministic, offline, diff-level checks that an agent can read, a rev
 |---|---|---|
 | risky-file | Shipped | Changes to agent config, editor tasks, CI definitions, package-manager config, MSBuild and .NET tool manifests, git hooks and Plumb’s own policy file |
 | protected-path | Shipped | Changes under paths the policy assigns to a named owner |
-| nuget-package | Next | New or changed NuGet packages, look-alike names, disallowed feeds |
+| nuget-package | Shipped | New or changed NuGet packages: blocked, non-ASCII and look-alike names, floating versions, downgrades |
+| nuget-source | Shipped | New package sources in nuget.config: not on the allowed list, plain http, local folders, cleartext passwords |
 | weakened-test | Next | Skipped or removed tests and assertions in C# |
 | money-type, time-handling, rounding | Planned | Domain invariants in configured paths, such as decimal replaced by double |
 | personal-data | Planned | Personal data in test fixtures |
@@ -105,7 +106,7 @@ Two caveats. First, the FCA’s focus is AI used in business processes such as u
 - **Enforcement matters.** A check that runs only on a developer’s machine, or in a hook an agent can edit, can be bypassed. Enforce it server-side with branch protection.
 - **Evidence is unsigned today.** Anyone with write access to the artifact store could alter a record. Signed attestations are planned.
 - **Policy bootstrap.** If the policy file is introduced in the same change, Plumb falls back to the working-tree copy and records the source as worktree in the evidence, so reviewers can see it.
-- **Path rules are shallow.** They see which files changed, not yet what changed inside them; content-aware rules arrive with the NuGet and C# phases.
+- **Path rules are shallow.** risky-file and protected-path see which files changed, not what changed inside them. The NuGet rules read file contents; content-aware rules for C# are still to come.
 - **Needs git history.** Shallow clones break merge-base detection.
 - **False positives are the main adoption risk.** Mitigation: warnings when unsure, scoped rules and measured dismissal rates.
 
@@ -114,7 +115,7 @@ Two caveats. First, the FCA’s focus is AI used in business processes such as u
 1. Run Plumb as a non-blocking CI step on one repository for two weeks and log every finding.
 2. With the business owners, define the protected areas and their named owners.
 3. Make risky-file errors blocking in CI; keep everything else as warnings.
-4. Add the NuGet and C# rules as they ship, scoped to the sensitive paths.
+4. Add the NuGet rules now and the C# rules as they ship, scoped to the sensitive paths.
 5. Review the numbers: false-positive rate, time in review, findings per pull request and escaped defects. LeadDev found that only 22% of organisations track escaped defects, against 30% that track AI token usage.
 6. Decide whether to extend, tune or stop.
 

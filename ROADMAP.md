@@ -13,14 +13,14 @@ Done: CLI skeleton, git change collection (including untracked files),
 from the merge-base, evidence report, and the feedback loop for tuning
 (`check --record`, `label`, `stats`).
 
-**Not yet verified:** the code has been desk-checked but never compiled. The
-first task is `cargo test` on a machine with a Rust toolchain.
+**Verified so far:** the code builds and passes all unit and end-to-end tests
+on Linux and Windows. macOS has not been tried yet; the first CI run will tell.
 
 ## Phase 0: make it trustworthy (1-2 weeks)
 
-- Build and `cargo test` green on Linux, macOS and Windows; CI for this repo.
-- ~~End-to-end tests on temporary git repos~~ written (`tests/e2e.rs`),
-  waiting for a first run.
+- Build and `cargo test` green on Linux, macOS and Windows. CI for this repo is
+  written (`.github/workflows/ci.yml`), waiting for a first run.
+- ~~End-to-end tests on temporary git repos~~ done (`tests/e2e.rs`).
 - ~~Detect the default branch automatically~~ done (`origin/HEAD`, `main`,
   `master`).
 - ~~`git::show` no longer treats every git failure as "file absent"~~ done.
