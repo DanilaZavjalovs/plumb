@@ -251,8 +251,13 @@ agents treat particular exit codes as blocking.
 ## Development
 
 ```sh
-cargo test
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
 ```
+
+CI runs the same three commands on Linux, macOS and Windows for every push and
+pull request.
 
 `tests/e2e.rs` runs the real binary against temporary git repositories, so
 `git` must be on `PATH`.
