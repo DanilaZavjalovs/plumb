@@ -112,7 +112,12 @@ fn ref_exists(name: &str) -> bool {
 pub fn default_base() -> Result<String> {
     if let Ok(out) = run_git(
         None,
-        &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"],
+        &[
+            "symbolic-ref",
+            "--quiet",
+            "--short",
+            "refs/remotes/origin/HEAD",
+        ],
     ) {
         let name = out.trim();
         if !name.is_empty() && ref_exists(name) {
@@ -163,7 +168,13 @@ pub fn collect_changes(base: &str) -> Result<ChangeSet> {
     // `-z` keeps unusual file names (tabs, newlines) intact.
     let diff = run_git(
         Some(r),
-        &["diff", "--name-status", "-z", "--no-renames", merge_base.as_str()],
+        &[
+            "diff",
+            "--name-status",
+            "-z",
+            "--no-renames",
+            merge_base.as_str(),
+        ],
     )?;
     let mut files = parse_name_status_z(&diff);
 

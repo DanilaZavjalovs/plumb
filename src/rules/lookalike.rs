@@ -256,10 +256,8 @@ mod tests {
 
     #[test]
     fn extra_ids_from_the_policy_are_matched_and_exempt() {
-        let l = Lookalikes::bundled().with_extra(&[
-            "Contoso.Internal.Pricing".to_string(),
-            "  ".to_string(),
-        ]);
+        let l = Lookalikes::bundled()
+            .with_extra(&["Contoso.Internal.Pricing".to_string(), "  ".to_string()]);
         // The internal package itself is fine; an imitation is not.
         assert_eq!(l.find("Contoso.Internal.Pricing"), None);
         assert_eq!(

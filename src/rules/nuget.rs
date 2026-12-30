@@ -234,17 +234,15 @@ impl NugetPackages {
         let lower = id.to_lowercase();
         let allowed = self.allow.contains(&lower);
         let mut out: Vec<Verdict> = Vec::new();
-        let mut say = |severity: Severity,
-                       code: &'static str,
-                       subject: Option<String>,
-                       message: String| {
-            out.push(Verdict {
-                severity,
-                code,
-                subject,
-                message,
-            });
-        };
+        let mut say =
+            |severity: Severity, code: &'static str, subject: Option<String>, message: String| {
+                out.push(Verdict {
+                    severity,
+                    code,
+                    subject,
+                    message,
+                });
+            };
 
         // Identity: at most one of these applies; the first match wins.
         if self.block.contains(&lower) {
@@ -562,7 +560,9 @@ mod tests {
 
     #[test]
     fn same_package_under_another_condition_is_a_new_item() {
-        let old = parse(r#"<Project><ItemGroup><PackageReference Include="A" Version="1.0" /></ItemGroup></Project>"#);
+        let old = parse(
+            r#"<Project><ItemGroup><PackageReference Include="A" Version="1.0" /></ItemGroup></Project>"#,
+        );
         let new = parse(
             r#"<Project><ItemGroup Condition="'$(X)'=='1'"><PackageReference Include="A" Version="1.0" /></ItemGroup></Project>"#,
         );
@@ -594,7 +594,11 @@ mod tests {
 
     #[test]
     fn new_unknown_package_is_a_warning() {
-        let r = judged(&checker(&[], &[]), added("Contoso.Widgets", Some("1.0.0")), &[]);
+        let r = judged(
+            &checker(&[], &[]),
+            added("Contoso.Widgets", Some("1.0.0")),
+            &[],
+        );
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].severity, Severity::Warning);
         assert!(r[0].message.contains("new package `Contoso.Widgets` 1.0.0"));
@@ -613,7 +617,11 @@ mod tests {
 
     #[test]
     fn allowed_package_is_info_and_skips_lookalike_check() {
-        let r = judged(&checker(&["Newtonsoft.Jsonn"], &[]), added("newtonsoft.jsonn", Some("1.0")), &[]);
+        let r = judged(
+            &checker(&["Newtonsoft.Jsonn"], &[]),
+            added("newtonsoft.jsonn", Some("1.0")),
+            &[],
+        );
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].severity, Severity::Info);
         assert!(r[0].message.contains("approved"));
@@ -621,9 +629,15 @@ mod tests {
 
     #[test]
     fn lookalike_of_a_popular_package_is_a_warning() {
-        let r = judged(&checker(&[], &[]), added("Newtonsoft.Jsonn", Some("1.0.0")), &[]);
+        let r = judged(
+            &checker(&[], &[]),
+            added("Newtonsoft.Jsonn", Some("1.0.0")),
+            &[],
+        );
         assert_eq!(r[0].severity, Severity::Warning);
-        assert!(r[0].message.contains("looks like the popular package `Newtonsoft.Json`"));
+        assert!(r[0]
+            .message
+            .contains("looks like the popular package `Newtonsoft.Json`"));
     }
 
     #[test]
@@ -678,16 +692,29 @@ mod tests {
     fn findings_carry_codes() {
         let c = checker(&[], &[]);
         let code = |change: Change| judged(&c, change, &[])[0].code;
-        assert_eq!(code(added("Contoso.Widgets", Some("1.0"))), "nuget.new-package");
-        assert_eq!(code(added("Newtonsoft.Jsonn", Some("1.0"))), "nuget.lookalike-edit");
-        assert_eq!(code(added("Newtonsoft-Json", Some("1.0"))), "nuget.lookalike-separators");
+        assert_eq!(
+            code(added("Contoso.Widgets", Some("1.0"))),
+            "nuget.new-package"
+        );
+        assert_eq!(
+            code(added("Newtonsoft.Jsonn", Some("1.0"))),
+            "nuget.lookalike-edit"
+        );
+        assert_eq!(
+            code(added("Newtonsoft-Json", Some("1.0"))),
+            "nuget.lookalike-separators"
+        );
         assert_eq!(code(changed("Dapper", "2.1.0", "2.0.0")), "nuget.downgrade");
         assert_eq!(code(changed("Dapper", "2.0.0", "2.1.0")), "nuget.upgrade");
     }
 
     #[test]
     fn lookalike_subject_names_both_packages() {
-        let r = judged(&checker(&[], &[]), added("Newtonsoft.Jsonn", Some("1.0")), &[]);
+        let r = judged(
+            &checker(&[], &[]),
+            added("Newtonsoft.Jsonn", Some("1.0")),
+            &[],
+        );
         assert_eq!(
             r[0].subject.as_deref(),
             Some("Newtonsoft.Jsonn ~ Newtonsoft.Json")
@@ -711,7 +738,11 @@ mod tests {
 
     #[test]
     fn floating_version_is_a_warning() {
-        let r = judged(&checker(&["Dapper"], &[]), added("Dapper", Some("2.*")), &[]);
+        let r = judged(
+            &checker(&["Dapper"], &[]),
+            added("Dapper", Some("2.*")),
+            &[],
+        );
         assert!(r.iter().any(|v| v.severity == Severity::Warning
             && v.code == "nuget.floating"
             && v.message.contains("floating version `2.*`")));

@@ -229,7 +229,11 @@ pub fn compute(
         files_changed: spread(runs.iter().map(|r| r.files_changed as u64).collect()),
         by_code,
         unlabeled: if names { Some(top(None)) } else { None },
-        noise: if names { Some(top(Some(Label::Noise))) } else { None },
+        noise: if names {
+            Some(top(Some(Label::Noise)))
+        } else {
+            None
+        },
     }
 }
 
@@ -328,7 +332,13 @@ mod tests {
     use super::*;
     use crate::record::RecordedFinding;
 
-    fn finding(id: &str, code: &str, severity: Severity, file: &str, subject: &str) -> RecordedFinding {
+    fn finding(
+        id: &str,
+        code: &str,
+        severity: Severity,
+        file: &str,
+        subject: &str,
+    ) -> RecordedFinding {
         RecordedFinding {
             id: id.to_string(),
             rule: code.split('.').next().unwrap_or(code).to_string(),
@@ -339,7 +349,14 @@ mod tests {
         }
     }
 
-    fn run(ts: u64, exit: i32, ms: u64, files: usize, policy: &str, f: Vec<RecordedFinding>) -> RunRecord {
+    fn run(
+        ts: u64,
+        exit: i32,
+        ms: u64,
+        files: usize,
+        policy: &str,
+        f: Vec<RecordedFinding>,
+    ) -> RunRecord {
         RunRecord {
             v: 1,
             ts,
@@ -369,11 +386,23 @@ mod tests {
     const B: &str = "bbbbbbbbbbbb";
 
     fn a() -> RecordedFinding {
-        finding(A, "nuget.lookalike-edit", Severity::Warning, "src/App/App.csproj", "AWSSDK.SES ~ AWSSDK.SQS")
+        finding(
+            A,
+            "nuget.lookalike-edit",
+            Severity::Warning,
+            "src/App/App.csproj",
+            "AWSSDK.SES ~ AWSSDK.SQS",
+        )
     }
 
     fn b() -> RecordedFinding {
-        finding(B, "risky-file", Severity::Error, ".github/workflows/ci.yml", ".github/workflows/")
+        finding(
+            B,
+            "risky-file",
+            Severity::Error,
+            ".github/workflows/ci.yml",
+            ".github/workflows/",
+        )
     }
 
     fn sample_runs() -> Vec<RunRecord> {
@@ -448,7 +477,15 @@ mod tests {
         let labels = [label(A, Label::Noise)];
         let s = compute(&sample_runs(), &labels, 0, false);
         let json = serde_json::to_string(&s).unwrap();
-        for secret in ["App.csproj", "AWSSDK", "workflows", A, B, "unlabeled\":[", "\"noise\":["] {
+        for secret in [
+            "App.csproj",
+            "AWSSDK",
+            "workflows",
+            A,
+            B,
+            "unlabeled\":[",
+            "\"noise\":[",
+        ] {
             assert!(!json.contains(secret), "{secret} leaked into: {json}");
         }
         assert!(json.contains("nuget.lookalike-edit"));

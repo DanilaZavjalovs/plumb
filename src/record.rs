@@ -250,8 +250,17 @@ mod tests {
     #[test]
     fn rejects_short_unknown_and_ambiguous_ids() {
         let known = ids(&["a1b2c3d4e5f6", "a1b2ffffffff"]);
-        assert!(resolve_id(&known, "a1b").unwrap_err().to_string().contains("too short"));
-        assert!(resolve_id(&known, "dead").unwrap_err().to_string().contains("no recorded finding"));
-        assert!(resolve_id(&known, "a1b2").unwrap_err().to_string().contains("matches 2"));
+        assert!(resolve_id(&known, "a1b")
+            .unwrap_err()
+            .to_string()
+            .contains("too short"));
+        assert!(resolve_id(&known, "dead")
+            .unwrap_err()
+            .to_string()
+            .contains("no recorded finding"));
+        assert!(resolve_id(&known, "a1b2")
+            .unwrap_err()
+            .to_string()
+            .contains("matches 2"));
     }
 }

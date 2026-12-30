@@ -97,6 +97,9 @@ mod tests {
     #[test]
     fn empty_policy_flags_nothing() {
         let rule = ProtectedPaths::new(&Policy::default()).unwrap();
-        assert!(rule.check(&changes(&["src/Pricing/a.cs"])).unwrap().is_empty());
+        assert!(rule
+            .check(&changes(&["src/Pricing/a.cs"]))
+            .unwrap()
+            .is_empty());
     }
 }

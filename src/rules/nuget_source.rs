@@ -377,7 +377,10 @@ mod tests {
             redact("https://user:pw@feed.example.com/v3/index.json"),
             "https://***@feed.example.com/v3/index.json"
         );
-        assert_eq!(redact("https://feed.example.com/a@b"), "https://feed.example.com/a@b");
+        assert_eq!(
+            redact("https://feed.example.com/a@b"),
+            "https://feed.example.com/a@b"
+        );
         assert_eq!(redact(r"C:\feeds"), r"C:\feeds");
     }
 
@@ -394,7 +397,10 @@ mod tests {
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].severity, Severity::Warning);
         assert_eq!(f[0].code, "source.new");
-        assert_eq!(f[0].subject.as_deref(), Some("https://pkgs.example.com/v3/index.json"));
+        assert_eq!(
+            f[0].subject.as_deref(),
+            Some("https://pkgs.example.com/v3/index.json")
+        );
     }
 
     #[test]
@@ -434,7 +440,12 @@ mod tests {
     #[test]
     fn duplicate_new_sources_are_reported_once() {
         let new = config_with(&["https://a.example.com/v3", "https://A.example.com/v3/"]);
-        assert_eq!(rule(&[]).compare("nuget.config", &Parsed::default(), &new).len(), 1);
+        assert_eq!(
+            rule(&[])
+                .compare("nuget.config", &Parsed::default(), &new)
+                .len(),
+            1
+        );
     }
 
     #[test]

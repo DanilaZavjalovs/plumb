@@ -132,13 +132,7 @@ fn findings(report: &Value) -> Vec<(String, String, String, String)> {
         .collect()
 }
 
-fn has(
-    report: &Value,
-    rule: &str,
-    severity: &str,
-    file: &str,
-    message_part: &str,
-) -> bool {
+fn has(report: &Value, rule: &str, severity: &str, file: &str, message_part: &str) -> bool {
     findings(report)
         .iter()
         .any(|(r, s, f, m)| r == rule && s == severity && f == file && m.contains(message_part))
@@ -208,7 +202,13 @@ fn committed_changes_on_the_branch_are_included() {
     repo.commit("agent work");
     let run = repo.plumb(&["check", "--base", "main", "--format", "json"]);
     assert_eq!(run.code, 1);
-    assert!(has(&run.json(), "risky-file", "error", ".mcp.json", "added"));
+    assert!(has(
+        &run.json(),
+        "risky-file",
+        "error",
+        ".mcp.json",
+        "added"
+    ));
 }
 
 #[test]
@@ -242,7 +242,13 @@ fn fail_on_controls_the_exit_code() {
 
     let default = repo.plumb(&["check", "--base", "main", "--format", "json"]);
     assert_eq!(default.code, 0, "a warning must not fail by default");
-    assert!(has(&default.json(), "risky-file", "warning", "global.json", ""));
+    assert!(has(
+        &default.json(),
+        "risky-file",
+        "warning",
+        "global.json",
+        ""
+    ));
 
     let strict = repo.plumb(&["check", "--base", "main", "--fail-on", "warning"]);
     assert_eq!(strict.code, 1);
@@ -277,7 +283,10 @@ fn output_is_deterministic() {
     repo.branch("feature");
     repo.write(".github/workflows/ci.yml", "on: push\n");
     repo.write("nuget.config", "<configuration/>");
-    repo.write("src/App/App.csproj", &csproj(&[("Contoso.Widgets", "1.0.0")]));
+    repo.write(
+        "src/App/App.csproj",
+        &csproj(&[("Contoso.Widgets", "1.0.0")]),
+    );
     let args = ["check", "--base", "main", "--format", "json"];
     let a = findings(&repo.plumb(&args).json());
     let b = findings(&repo.plumb(&args).json());
@@ -326,7 +335,13 @@ fn a_change_cannot_weaken_the_policy_it_is_checked_against() {
         "src/Pricing/Rates.cs",
         "modified"
     ));
-    assert!(has(&report, "risky-file", "error", "plumb.toml", "modified"));
+    assert!(has(
+        &report,
+        "risky-file",
+        "error",
+        "plumb.toml",
+        "modified"
+    ));
 }
 
 #[test]
@@ -338,17 +353,30 @@ fn a_policy_introduced_in_the_same_change_applies_from_the_worktree() {
     let run = repo.plumb(&["check", "--base", "main", "--format", "json"]);
     let report = run.json();
     assert_eq!(report["policy"]["source"], "worktree");
-    assert!(has(&report, "protected-path", "error", "src/Pricing/New.cs", "added"));
+    assert!(has(
+        &report,
+        "protected-path",
+        "error",
+        "src/Pricing/New.cs",
+        "added"
+    ));
     assert!(has(&report, "risky-file", "error", "plumb.toml", "added"));
 }
 
 #[test]
 fn a_broken_policy_is_a_tool_error() {
-    let repo = Repo::new(&[("plumb.toml", "[[protected]]\npath = \"a\"\nowner = \"b\"\nsevrity = \"error\"\n")]);
+    let repo = Repo::new(&[(
+        "plumb.toml",
+        "[[protected]]\npath = \"a\"\nowner = \"b\"\nsevrity = \"error\"\n",
+    )]);
     repo.branch("feature");
     let run = repo.plumb(&["check", "--base", "main"]);
     assert_eq!(run.code, 2);
-    assert!(run.stderr.contains("invalid plumb.toml"), "stderr: {}", run.stderr);
+    assert!(
+        run.stderr.contains("invalid plumb.toml"),
+        "stderr: {}",
+        run.stderr
+    );
 }
 
 // ----------------------------------------------------------------- nuget
@@ -385,11 +413,41 @@ fn nuget_changes_are_classified() {
     let report = run.json();
     let app = "src/App/App.csproj";
 
-    assert!(has(&report, "nuget-package", "info", app, "upgraded 13.0.1 -> 13.0.3"));
-    assert!(has(&report, "nuget-package", "warning", app, "downgraded 2.1.35 -> 2.0.0"));
-    assert!(has(&report, "nuget-package", "warning", app, "new package `Serilog` 3.1.1"));
-    assert!(has(&report, "nuget-package", "warning", app, "looks like the popular package `Newtonsoft.Json`"));
-    assert!(has(&report, "nuget-package", "error", app, "blocked by policy"));
+    assert!(has(
+        &report,
+        "nuget-package",
+        "info",
+        app,
+        "upgraded 13.0.1 -> 13.0.3"
+    ));
+    assert!(has(
+        &report,
+        "nuget-package",
+        "warning",
+        app,
+        "downgraded 2.1.35 -> 2.0.0"
+    ));
+    assert!(has(
+        &report,
+        "nuget-package",
+        "warning",
+        app,
+        "new package `Serilog` 3.1.1"
+    ));
+    assert!(has(
+        &report,
+        "nuget-package",
+        "warning",
+        app,
+        "looks like the popular package `Newtonsoft.Json`"
+    ));
+    assert!(has(
+        &report,
+        "nuget-package",
+        "error",
+        app,
+        "blocked by policy"
+    ));
     assert!(has(&report, "nuget-package", "error", app, "non-ASCII"));
     assert!(has(
         &report,
@@ -450,8 +508,20 @@ fn central_package_management_files_are_checked() {
     // Only info-level findings: an ordinary upgrade must not fail the run.
     assert_eq!(run.code, 0, "stderr: {}", run.stderr);
     let report = run.json();
-    assert!(has(&report, "nuget-package", "info", "Directory.Packages.props", "upgraded 2.0.0 -> 2.1.35"));
-    assert!(has(&report, "risky-file", "info", "Directory.Packages.props", ""));
+    assert!(has(
+        &report,
+        "nuget-package",
+        "info",
+        "Directory.Packages.props",
+        "upgraded 2.0.0 -> 2.1.35"
+    ));
+    assert!(has(
+        &report,
+        "risky-file",
+        "info",
+        "Directory.Packages.props",
+        ""
+    ));
 }
 
 #[test]
@@ -483,7 +553,13 @@ fn works_from_a_subdirectory() {
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert!(has(&report, "risky-file", "error", ".github/workflows/ci.yml", "added"));
+    assert!(has(
+        &report,
+        "risky-file",
+        "error",
+        ".github/workflows/ci.yml",
+        "added"
+    ));
 }
 
 // ----------------------------------------------------------- nuget-source
@@ -523,10 +599,28 @@ fn nuget_config_changes_are_classified() {
     assert_eq!(run.code, 1, "stderr: {}", run.stderr);
     let report = run.json();
     let f = "nuget.config";
-    assert!(has(&report, "nuget-source", "warning", f, "https://pkgs.example.com/v3/index.json"));
+    assert!(has(
+        &report,
+        "nuget-source",
+        "warning",
+        f,
+        "https://pkgs.example.com/v3/index.json"
+    ));
     assert!(has(&report, "nuget-source", "error", f, "plain http"));
-    assert!(has(&report, "nuget-source", "warning", f, "local or network folder"));
-    assert!(has(&report, "nuget-source", "error", f, "cleartext password"));
+    assert!(has(
+        &report,
+        "nuget-source",
+        "warning",
+        f,
+        "local or network folder"
+    ));
+    assert!(has(
+        &report,
+        "nuget-source",
+        "error",
+        f,
+        "cleartext password"
+    ));
     assert!(has(&report, "risky-file", "error", f, "modified"));
     // The password must not appear anywhere in the output.
     assert!(!run.stdout.contains("hunter2-do-not-leak"));
@@ -610,12 +704,21 @@ fn record_label_and_stats_flow() {
     let id = finding["id"].as_str().unwrap().to_string();
 
     // The id shown on screen is the recorded one.
-    let shown = repo.plumb(&["check", "--base", "main", "--format", "json"]).json();
+    let shown = repo
+        .plumb(&["check", "--base", "main", "--format", "json"])
+        .json();
     assert_eq!(shown["findings"][0]["id"], id.as_str());
 
     // Label it by prefix.
     let short = &id[..8];
-    let labeled = repo.plumb(&["label", short, "--as", "noise", "--note", "this workflow is ours"]);
+    let labeled = repo.plumb(&[
+        "label",
+        short,
+        "--as",
+        "noise",
+        "--note",
+        "this workflow is ours",
+    ]);
     assert_eq!(labeled.code, 0, "stderr: {}", labeled.stderr);
     assert!(labeled.stdout.contains(&id));
     let labels = read_jsonl(&repo.path().join(".git").join("plumb").join("labels.jsonl"));
@@ -633,17 +736,27 @@ fn record_label_and_stats_flow() {
     assert_eq!(row["noise"], 1);
     assert_eq!(row["noise_rate"], 1.0);
     for leaked in [".github", "ci.yml", id.as_str()] {
-        assert!(!shareable.stdout.contains(leaked), "leaked {leaked}: {}", shareable.stdout);
+        assert!(
+            !shareable.stdout.contains(leaked),
+            "leaked {leaked}: {}",
+            shareable.stdout
+        );
     }
 
     // --include-names adds them back, on request.
-    let named = repo.plumb(&["stats", "--format", "json", "--include-names"]).json();
+    let named = repo
+        .plumb(&["stats", "--format", "json", "--include-names"])
+        .json();
     assert_eq!(named["noise"][0]["file"], ".github/workflows/ci.yml");
 
     // The terminal view is for you: it shows names.
     let human = repo.plumb(&["stats"]);
     assert_eq!(human.code, 0);
-    assert!(human.stdout.contains("2 run(s)"), "stdout: {}", human.stdout);
+    assert!(
+        human.stdout.contains("2 run(s)"),
+        "stdout: {}",
+        human.stdout
+    );
     assert!(human.stdout.contains("risky-file"));
     assert!(human.stdout.contains(".github/workflows/ci.yml"));
 }
@@ -653,7 +766,11 @@ fn stats_without_data_says_so() {
     let repo = repo_with_workflow();
     let run = repo.plumb(&["stats"]);
     assert_eq!(run.code, 0);
-    assert!(run.stdout.contains("no recorded runs"), "stdout: {}", run.stdout);
+    assert!(
+        run.stdout.contains("no recorded runs"),
+        "stdout: {}",
+        run.stdout
+    );
 }
 
 #[test]
@@ -663,14 +780,27 @@ fn labeling_unknown_or_short_ids_is_an_error() {
 
     let unknown = repo.plumb(&["label", "deadbeef", "--as", "noise"]);
     assert_eq!(unknown.code, 2);
-    assert!(unknown.stderr.contains("no recorded finding"), "stderr: {}", unknown.stderr);
+    assert!(
+        unknown.stderr.contains("no recorded finding"),
+        "stderr: {}",
+        unknown.stderr
+    );
 
     let short = repo.plumb(&["label", "abc", "--as", "noise"]);
     assert_eq!(short.code, 2);
-    assert!(short.stderr.contains("too short"), "stderr: {}", short.stderr);
+    assert!(
+        short.stderr.contains("too short"),
+        "stderr: {}",
+        short.stderr
+    );
 
     // Nothing was written by the failed attempts.
-    assert!(!repo.path().join(".git").join("plumb").join("labels.jsonl").exists());
+    assert!(!repo
+        .path()
+        .join(".git")
+        .join("plumb")
+        .join("labels.jsonl")
+        .exists());
 }
 
 #[test]
@@ -679,13 +809,16 @@ fn data_dir_can_be_overridden() {
     let out = tempfile::tempdir().unwrap();
     let dir = out.path().to_str().unwrap();
     assert_eq!(
-        repo.plumb(&["check", "--base", "main", "--record", "--data-dir", dir]).code,
+        repo.plumb(&["check", "--base", "main", "--record", "--data-dir", dir])
+            .code,
         1
     );
     assert!(out.path().join("runs.jsonl").exists());
     assert!(!repo.path().join(".git").join("plumb").exists());
 
-    let stats = repo.plumb(&["stats", "--format", "json", "--data-dir", dir]).json();
+    let stats = repo
+        .plumb(&["stats", "--format", "json", "--data-dir", dir])
+        .json();
     assert_eq!(stats["runs"], 1);
 }
 
@@ -712,5 +845,9 @@ fn a_failed_recording_does_not_change_the_verdict() {
         blocker.path().to_str().unwrap(),
     ]);
     assert_eq!(run.code, 1);
-    assert!(run.stderr.contains("could not record this run"), "stderr: {}", run.stderr);
+    assert!(
+        run.stderr.contains("could not record this run"),
+        "stderr: {}",
+        run.stderr
+    );
 }
