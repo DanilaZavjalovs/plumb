@@ -53,9 +53,7 @@ fn is_nuget_config(path: &str) -> bool {
 
 /// Sources are compared case-insensitively, ignoring trailing separators.
 fn normalize_source(url: &str) -> String {
-    url.trim()
-        .trim_end_matches(|c: char| c == '/' || c == '\\')
-        .to_lowercase()
+    url.trim().trim_end_matches(['/', '\\']).to_lowercase()
 }
 
 /// `%NAME%` is expanded by NuGet from the environment, so it holds no secret.
@@ -65,10 +63,7 @@ fn is_placeholder(value: &str) -> bool {
 
 /// Host part of `rest` (a URL without its scheme): no user info, no port.
 fn host_of(rest: &str) -> &str {
-    let authority = rest
-        .split(|c: char| c == '/' || c == '?' || c == '#')
-        .next()
-        .unwrap_or("");
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     let authority = authority.rsplit('@').next().unwrap_or(authority);
     if let Some(inner) = authority.strip_prefix('[') {
         return inner.split(']').next().unwrap_or("");
