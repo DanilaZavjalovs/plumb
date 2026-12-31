@@ -4,8 +4,9 @@
 
 use serde_json::Value;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 struct Run {
@@ -73,6 +74,38 @@ impl Repo {
             "git {args:?} failed: {}",
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    /// Runs git with `input` on its standard input; gives its trimmed output.
+    fn git_input(&self, args: &[&str], input: &[u8]) -> String {
+        let mut cmd = Command::new("git");
+        isolate(&mut cmd, self.path());
+        let mut child = cmd
+            .current_dir(self.path())
+            // Git for Windows would skip names that Windows does not allow.
+            .args(["-c", "core.protectNTFS=false"])
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("run git");
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "git {args:?} failed");
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    /// Puts a file into the index only, so its name can be one that the file
+    /// system does not allow. It is marked like a file outside a sparse
+    /// checkout: git does not expect it on disk.
+    fn stage_only(&self, name: &[u8], text: &str) {
+        let id = self.git_input(&["hash-object", "-w", "--stdin"], text.as_bytes());
+        let entry = [format!("100644 {id} 0\t").as_bytes(), name, b"\0"].concat();
+        self.git_input(&["update-index", "-z", "--index-info"], &entry);
+        let name = [name, b"\0"].concat();
+        self.git_input(&["update-index", "-z", "--skip-worktree", "--stdin"], &name);
+        let listed = self.git_input(&["ls-files", "-s", "-z"], b"");
+        assert!(listed.contains(&id), "git did not accept the file name");
     }
 
     fn write(&self, rel: &str, text: &str) {
@@ -757,6 +790,124 @@ fn works_from_a_subdirectory() {
 }
 
 // ----------------------------------------------------------- nuget-source
+
+// ------------------------------------------------ reading from git
+
+#[test]
+fn projects_with_unusual_names_are_read_from_the_base() {
+    let repo = Repo::new(&[("App.csproj", &csproj(&[]))]);
+    let names: [&[u8]; 6] = [
+        b"new\nline.csproj",
+        b"tab\there.csproj",
+        b"\"quoted\" name.csproj",
+        b" space .csproj",
+        "\u{17c}\u{f3}\u{142}w.csproj".as_bytes(),
+        b"latin1-\xe9.csproj",
+    ];
+    let packages: Vec<String> = (0..names.len()).map(|i| format!("Known.Lib{i}")).collect();
+    for (name, package) in names.iter().zip(&packages) {
+        repo.stage_only(name, &csproj(&[(package, "1.0.0")]));
+    }
+    repo.git(&["commit", "-q", "-m", "projects"]);
+    repo.branch("feature");
+    let all: Vec<(&str, &str)> = packages.iter().map(|p| (p.as_str(), "1.0.0")).collect();
+    repo.write("App.csproj", &csproj(&all));
+    let (_, report) = check_json(&repo);
+    // Every package was found at the base, so none of them is new.
+    let want = vec![("nuget.new-known", "info", "App.csproj"); names.len()];
+    assert_eq!(codes(&report), want, "{report:#}");
+}
+
+#[test]
+fn a_changed_project_with_a_line_break_in_its_name_is_checked() {
+    let repo = Repo::new(&[("plumb.toml", BLOCK_POLICY)]);
+    let name = "new\nline.csproj";
+    repo.stage_only(name.as_bytes(), &csproj(&[("Dapper", "2.1.0")]));
+    repo.git(&["commit", "-q", "-m", "project"]);
+    repo.branch("feature");
+    repo.stage_only(
+        name.as_bytes(),
+        &csproj(&[("Dapper", "2.1.0"), ("Evil.Pkg", "1.0.0")]),
+    );
+    repo.git(&["commit", "-q", "-m", "agent work"]);
+    let (code, report) = check_json(&repo);
+    // `Dapper` is not reported: the base version was read as well.
+    assert_eq!(
+        codes(&report),
+        [("nuget.blocked", "error", name)],
+        "{report:#}"
+    );
+    assert_eq!(code, 1);
+}
+
+#[test]
+fn a_changed_project_whose_name_is_not_utf8_is_not_passed_as_clean() {
+    let repo = Repo::new(&[("plumb.toml", BLOCK_POLICY)]);
+    repo.branch("feature");
+    repo.stage_only(b"latin1-\xe9.csproj", &csproj(&[("Evil.Pkg", "1.0.0")]));
+    repo.git(&["commit", "-q", "-m", "agent work"]);
+    let run = repo.plumb(&["check", "--base", "main"]);
+    assert_eq!(run.code, 2, "stdout: {}", run.stdout);
+    assert!(run.stderr.contains("not valid UTF-8"), "{}", run.stderr);
+}
+
+#[test]
+fn large_and_empty_files_are_read_from_the_base() {
+    // More than any pipe holds, with the package behind the padding.
+    let padding = format!("\n<!-- {} -->\n", "x".repeat(400_000));
+    let large = |package: &str| csproj(&[(package, "1.0.0")]).replacen('\n', &padding, 1);
+    let repo = Repo::new(&[
+        ("App.csproj", &csproj(&[])),
+        ("a/Large1.csproj", &large("Known.One")),
+        ("b/Empty.csproj", ""),
+        ("c/Large2.csproj", &large("Known.Two")),
+        ("d/Small.csproj", &csproj(&[("Known.Three", "1.0.0")])),
+    ]);
+    repo.branch("feature");
+    repo.write(
+        "App.csproj",
+        &csproj(&[
+            ("Known.One", "1.0.0"),
+            ("Known.Two", "1.0.0"),
+            ("Known.Three", "1.0.0"),
+            ("Brand.New", "1.0.0"),
+        ]),
+    );
+    let (_, report) = check_json(&repo);
+    assert_eq!(
+        codes(&report),
+        [
+            ("nuget.new-package", "warning", "App.csproj"),
+            ("nuget.new-known", "info", "App.csproj"),
+            ("nuget.new-known", "info", "App.csproj"),
+            ("nuget.new-known", "info", "App.csproj"),
+        ],
+        "{report:#}"
+    );
+}
+
+#[test]
+fn a_damaged_repository_is_a_tool_error() {
+    for damage in ["missing", "corrupt"] {
+        let other = csproj(&[("Known.Lib", "1.0.0")]);
+        let repo = Repo::new(&[("App.csproj", &csproj(&[])), ("Other.csproj", &other)]);
+        repo.branch("feature");
+        repo.write("App.csproj", &csproj(&[("Known.Lib", "1.0.0")]));
+        let id = repo.git_input(&["hash-object", "--stdin"], other.as_bytes());
+        let object = repo
+            .path()
+            .join(format!(".git/objects/{}/{}", &id[..2], &id[2..]));
+        fs::rename(&object, repo.path().join(".git/moved-away")).unwrap();
+        if damage == "corrupt" {
+            fs::write(&object, "not a git object").unwrap();
+        }
+        let run = repo.plumb(&["check", "--base", "main"]);
+        // Not "new package": nobody knows what is in `Other.csproj`.
+        assert_eq!(run.code, 2, "{damage}: {}", run.stdout);
+        assert!(run.stderr.contains(&id), "{damage}: {}", run.stderr);
+        assert!(run.stdout.is_empty(), "{damage}: {}", run.stdout);
+    }
+}
 
 // ---------------------------------------------------- hidden from git
 

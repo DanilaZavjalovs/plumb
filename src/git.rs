@@ -1,3 +1,4 @@
+use crate::objects::{Entry, Objects};
 use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Write};
@@ -41,6 +42,8 @@ pub struct ChangeSet {
     /// Ignored files, sorted. A directory that is ignored as a whole is one
     /// entry with a trailing `/`; what is in it is not listed.
     pub ignored: Vec<String>,
+    /// Access to the versions of files that git has.
+    pub objects: Objects,
 }
 
 impl ChangeSet {
@@ -50,16 +53,51 @@ impl ChangeSet {
     /// leaves files out, then it is the version in the index. `None` if there
     /// is neither, for example for a symbolic link that leads nowhere.
     pub fn read_new(&self, path: &str) -> Result<Option<String>> {
+        // The real name was lost when the output of git became text. A file
+        // with exactly this name, if there is one, would be a different one.
+        if path.contains(char::REPLACEMENT_CHARACTER) {
+            bail!("cannot read {path:?}: its name is not valid UTF-8");
+        }
         match std::fs::read(self.root.join(path)) {
             Ok(bytes) => Ok(Some(decode(&bytes))),
-            Err(e) if e.kind() == ErrorKind::NotFound => show_index(&self.root, path),
-            Err(e) => Err(e).with_context(|| format!("cannot read {path}")),
+            // A name that the file system does not allow is not there either.
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidFilename) => {
+                self.read(self.objects.index(&self.root)?.get(path), path)
+            }
+            Err(e) => Err(e).with_context(|| format!("cannot read {path:?}")),
         }
     }
 
-    /// Content of a file at the merge-base commit; `None` if it did not exist there.
+    /// Content of a text file (see [`decode`]) at the merge-base commit.
+    ///
+    /// Only "the path is not in that commit" gives `None`. Any other failure
+    /// (bad revision, damaged repository) is an error, so a broken checkout
+    /// can never be mistaken for "no policy at the base commit".
     pub fn read_old(&self, path: &str) -> Result<Option<String>> {
-        show(&self.root, &self.merge_base, path)
+        let base = self.objects.base(&self.root, &self.merge_base)?;
+        self.read(base.get(path), path)
+    }
+
+    /// Path of every file at the merge-base commit.
+    pub fn files_at_base(&self) -> Result<impl Iterator<Item = &str>> {
+        let base = self.objects.base(&self.root, &self.merge_base)?;
+        Ok(base.keys().map(String::as_str))
+    }
+
+    fn read(&self, entry: Option<&Entry>, path: &str) -> Result<Option<String>> {
+        match entry {
+            None => Ok(None),
+            Some(Entry::Conflict) => {
+                bail!("cannot read {path:?}: it has an unresolved merge conflict")
+            }
+            Some(Entry::File(id)) => {
+                let bytes = self
+                    .objects
+                    .read(&self.root, id)
+                    .with_context(|| format!("cannot read {path:?} from git"))?;
+                Ok(Some(decode(&bytes)))
+            }
+        }
     }
 }
 
@@ -85,19 +123,14 @@ fn decode(bytes: &[u8]) -> String {
     text
 }
 
-fn run_git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
-    let out = run_git_raw(dir, args)?;
-    Ok(String::from_utf8_lossy(&out).into_owned())
-}
-
-fn run_git_raw(dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>> {
+pub fn run_git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
     let out = git(dir, args).output().context(NO_GIT)?;
-    succeeded(args, out)
+    Ok(String::from_utf8_lossy(&succeeded(args, out)?).into_owned())
 }
 
-const NO_GIT: &str = "failed to run `git` (is it installed and on PATH?)";
+pub const NO_GIT: &str = "failed to run `git` (is it installed and on PATH?)";
 
-fn git(dir: Option<&Path>, args: &[&str]) -> Command {
+pub fn git(dir: Option<&Path>, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
     cmd.args(["-c", "core.quotePath=false"]);
     if let Some(d) = dir {
@@ -138,52 +171,6 @@ fn with_paths(mut cmd: Command, paths: &[&str]) -> Result<Output> {
         child.wait_with_output()
     })
     .context("cannot read the output of `git`")
-}
-
-/// Content of a text file (see [`decode`]) that is known to exist at `rev`.
-/// Fails if it does not.
-pub fn blob(root: &Path, rev: &str, path: &str) -> Result<String> {
-    let spec = format!("{rev}:{path}");
-    let bytes = run_git_raw(Some(root), &["cat-file", "blob", spec.as_str()])?;
-    Ok(decode(&bytes))
-}
-
-/// Contents of `path` at commit `rev`, or `None` if it does not exist there.
-///
-/// Only "the path is absent" gives `None`. Any other git failure (bad
-/// revision, corrupt repository) is an error, so a broken checkout can never
-/// be mistaken for "no policy at the base commit".
-pub fn show(root: &Path, rev: &str, path: &str) -> Result<Option<String>> {
-    // `ls-tree` exits non-zero for a bad revision but succeeds with empty
-    // output when the path is simply not in that tree.
-    let listing = run_git(Some(root), &["ls-tree", "--name-only", rev, "--", path])?;
-    if listing.trim().is_empty() {
-        return Ok(None);
-    }
-    blob(root, rev, path).map(Some)
-}
-
-/// Contents of `path` in the index, or `None` if it is not there.
-fn show_index(root: &Path, path: &str) -> Result<Option<String>> {
-    let listing = run_git(
-        Some(root),
-        &["--literal-pathspecs", "ls-files", "-z", "--", path],
-    )?;
-    if listing.is_empty() {
-        return Ok(None);
-    }
-    // `:0:path` is the version in the index.
-    blob(root, ":0", path).map(Some)
-}
-
-/// Every file path in the tree of `rev`.
-pub fn list_files(root: &Path, rev: &str) -> Result<Vec<String>> {
-    let out = run_git(Some(root), &["ls-tree", "-r", "--name-only", "-z", rev])?;
-    Ok(out
-        .split('\0')
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect())
 }
 
 fn ref_exists(name: &str) -> bool {
@@ -456,6 +443,7 @@ pub fn collect_changes(base: &str) -> Result<ChangeSet> {
         files,
         hidden,
         ignored,
+        objects: Objects::default(),
     })
 }
 
@@ -531,6 +519,19 @@ mod tests {
         let got: Vec<_> = got.iter().map(|(p, f)| (p.as_str(), *f)).collect();
         assert_eq!(got, want);
         assert!(parse_flags_z("").is_empty());
+    }
+
+    #[test]
+    fn a_file_is_not_taken_for_one_whose_name_was_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        // What the name `a\xE9.csproj` looks like once it is text.
+        let look_alike = "a\u{FFFD}.csproj";
+        std::fs::write(dir.path().join(look_alike), "<Project />").unwrap();
+        let changes = ChangeSet {
+            root: dir.path().to_path_buf(),
+            ..Default::default()
+        };
+        assert!(changes.read_new(look_alike).is_err());
     }
 
     #[test]

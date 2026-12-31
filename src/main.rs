@@ -1,5 +1,6 @@
 mod finding;
 mod git;
+mod objects;
 mod policy;
 mod record;
 mod report;
@@ -131,7 +132,7 @@ fn check(args: CheckArgs) -> Result<ExitCode> {
         }
     };
     let changes = git::collect_changes(&base)?;
-    let loaded = policy::load(&changes.root, &changes.merge_base, args.policy.as_deref())?;
+    let loaded = policy::load(&changes, args.policy.as_deref())?;
     let findings = rules::run_all(&changes, &loaded.policy)?;
 
     let meta = report::Meta {

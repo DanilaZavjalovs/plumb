@@ -21,7 +21,7 @@
 use super::lookalike::Lookalikes;
 use super::Rule;
 use crate::finding::{Finding, Severity};
-use crate::git::{self, ChangeSet, Status};
+use crate::git::{ChangeSet, Status};
 use crate::policy::Nuget;
 use anyhow::Result;
 use std::cmp::Ordering;
@@ -428,15 +428,22 @@ impl NugetPackages {
 
 /// IDs of every package referenced anywhere in the repository at the base
 /// commit. Used to tell "new to this repo" from "new to this project".
-fn packages_at_base(changes: &ChangeSet) -> Result<HashSet<String>> {
+/// `parsed` holds the files that have been read already, by path.
+fn packages_at_base(
+    changes: &ChangeSet,
+    parsed: &HashMap<&str, Vec<Package>>,
+) -> Result<HashSet<String>> {
     let mut known = HashSet::new();
-    for path in git::list_files(&changes.root, &changes.merge_base)? {
-        if !is_candidate(&path) {
-            continue;
-        }
-        let text = git::blob(&changes.root, &changes.merge_base, &path)?;
-        if let Ok(pkgs) = parse_packages(&text) {
-            known.extend(pkgs.into_iter().map(|p| p.id.to_lowercase()));
+    let mut add = |packages: &[Package]| {
+        known.extend(packages.iter().map(|p| p.id.to_lowercase()));
+    };
+    for path in changes.files_at_base()?.filter(|p| is_candidate(p)) {
+        match parsed.get(path) {
+            Some(packages) => add(packages),
+            None => {
+                let text = changes.read_old(path)?.unwrap_or_default();
+                add(&parse_packages(&text).unwrap_or_default());
+            }
         }
     }
     Ok(known)
@@ -446,6 +453,7 @@ impl Rule for NugetPackages {
     fn check(&self, changes: &ChangeSet) -> Result<Vec<Finding>> {
         let mut out = Vec::new();
         let mut per_file: Vec<(String, Vec<Change>)> = Vec::new();
+        let mut at_base: HashMap<&str, Vec<Package>> = HashMap::new();
 
         for file in &changes.files {
             if file.status == Status::Deleted || !is_candidate(&file.path) {
@@ -482,6 +490,7 @@ impl Rule for NugetPackages {
                 }
             };
             let found = diff_packages(&old, new);
+            at_base.insert(&file.path, old);
             if !found.is_empty() {
                 per_file.push((file.path.clone(), found));
             }
@@ -492,7 +501,7 @@ impl Rule for NugetPackages {
             .iter()
             .any(|(_, found)| found.iter().any(|c| matches!(c, Change::Added(_))));
         let known = if any_added {
-            packages_at_base(changes)?
+            packages_at_base(changes, &at_base)?
         } else {
             HashSet::new()
         };

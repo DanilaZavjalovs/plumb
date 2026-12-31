@@ -1,5 +1,5 @@
 use crate::finding::Severity;
-use crate::git;
+use crate::git::ChangeSet;
 use anyhow::{Context, Result};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -92,16 +92,16 @@ fn hex(bytes: &[u8]) -> String {
 /// Order: `--policy <file>`, then the file at the merge-base commit, then the
 /// working tree. Reading from the merge-base means a change cannot weaken the
 /// policy it is being checked against.
-pub fn load(root: &Path, merge_base: &str, explicit: Option<&Path>) -> Result<LoadedPolicy> {
+pub fn load(changes: &ChangeSet, explicit: Option<&Path>) -> Result<LoadedPolicy> {
     if let Some(p) = explicit {
         let text = std::fs::read_to_string(p)
             .with_context(|| format!("cannot read policy file {}", p.display()))?;
         return LoadedPolicy::parse(&text, "explicit");
     }
-    if let Some(text) = git::show(root, merge_base, POLICY_FILE)? {
+    if let Some(text) = changes.read_old(POLICY_FILE)? {
         return LoadedPolicy::parse(&text, "base");
     }
-    let path = root.join(POLICY_FILE);
+    let path = changes.root.join(POLICY_FILE);
     if path.exists() {
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("cannot read {}", path.display()))?;
