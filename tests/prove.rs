@@ -894,7 +894,7 @@ fn a_timeout_is_inconclusive_and_stops_every_process() {
     let beat = out.path().join("beat");
     let run = prove_env(
         &repo,
-        &["--format", "json", "--timeout-minutes", "0.06"],
+        &["--format", "json", "--timeout-minutes", "0.1"],
         &[(BEAT, beat.to_str().unwrap())],
     );
     assert_eq!(run.code, 0, "{}", run.stderr);
