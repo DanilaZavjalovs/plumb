@@ -452,7 +452,7 @@ impl Rule for NugetPackages {
             if file.status == Status::Deleted || !is_candidate(&file.path) {
                 continue;
             }
-            let Some(text) = changes.read_new(&file.path) else {
+            let Some(text) = changes.read_new(&file.path)? else {
                 continue;
             };
             let new = match parse_packages(&text) {

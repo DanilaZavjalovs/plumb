@@ -1,6 +1,8 @@
 use anyhow::{bail, Context, Result};
+use std::collections::BTreeMap;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -33,14 +35,26 @@ pub struct ChangeSet {
     pub merge_base: String,
     pub head: String,
     pub files: Vec<ChangedFile>,
+    /// Changed files that `git status` does not show, with the index flag
+    /// that hides them. They are part of `files` too.
+    pub hidden: BTreeMap<String, &'static str>,
+    /// Ignored files, sorted. A directory that is ignored as a whole is one
+    /// entry with a trailing `/`; what is in it is not listed.
+    pub ignored: Vec<String>,
 }
 
 impl ChangeSet {
-    /// Current (working tree) content of a text file (see [`decode`]), or
-    /// `None` if it cannot be read.
-    pub fn read_new(&self, path: &str) -> Option<String> {
-        let bytes = std::fs::read(self.root.join(path)).ok()?;
-        Some(decode(&bytes))
+    /// Current content of a changed text file (see [`decode`]).
+    ///
+    /// Normally that is the file in the working tree. A sparse checkout
+    /// leaves files out, then it is the version in the index. `None` if there
+    /// is neither, for example for a symbolic link that leads nowhere.
+    pub fn read_new(&self, path: &str) -> Result<Option<String>> {
+        match std::fs::read(self.root.join(path)) {
+            Ok(bytes) => Ok(Some(decode(&bytes))),
+            Err(e) if e.kind() == ErrorKind::NotFound => show_index(&self.root, path),
+            Err(e) => Err(e).with_context(|| format!("cannot read {path}")),
+        }
     }
 
     /// Content of a file at the merge-base commit; `None` if it did not exist there.
@@ -77,16 +91,23 @@ fn run_git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
 }
 
 fn run_git_raw(dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>> {
+    let out = git(dir, args).output().context(NO_GIT)?;
+    succeeded(args, out)
+}
+
+const NO_GIT: &str = "failed to run `git` (is it installed and on PATH?)";
+
+fn git(dir: Option<&Path>, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
     cmd.args(["-c", "core.quotePath=false"]);
     if let Some(d) = dir {
         cmd.arg("-C").arg(d);
     }
     cmd.args(args);
+    cmd
+}
 
-    let out = cmd
-        .output()
-        .context("failed to run `git` (is it installed and on PATH?)")?;
+fn succeeded(args: &[&str], out: Output) -> Result<Vec<u8>> {
     if !out.status.success() {
         bail!(
             "`git {}` failed: {}",
@@ -95,6 +116,28 @@ fn run_git_raw(dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>> {
         );
     }
     Ok(out.stdout)
+}
+
+/// Runs a git command that reads NUL-separated paths from its standard input.
+fn with_paths(mut cmd: Command, paths: &[&str]) -> Result<Output> {
+    let input: String = paths.iter().map(|p| format!("{p}\0")).collect();
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context(NO_GIT)?;
+    let stdin = child.stdin.take();
+    // git may answer before it has read everything. Writing from a second
+    // thread keeps both pipes moving.
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            // If git stops early, its exit code tells; ignore the broken pipe.
+            let _ = stdin.map(|mut s| s.write_all(input.as_bytes()));
+        });
+        child.wait_with_output()
+    })
+    .context("cannot read the output of `git`")
 }
 
 /// Content of a text file (see [`decode`]) that is known to exist at `rev`.
@@ -118,6 +161,19 @@ pub fn show(root: &Path, rev: &str, path: &str) -> Result<Option<String>> {
         return Ok(None);
     }
     blob(root, rev, path).map(Some)
+}
+
+/// Contents of `path` in the index, or `None` if it is not there.
+fn show_index(root: &Path, path: &str) -> Result<Option<String>> {
+    let listing = run_git(
+        Some(root),
+        &["--literal-pathspecs", "ls-files", "-z", "--", path],
+    )?;
+    if listing.is_empty() {
+        return Ok(None);
+    }
+    // `:0:path` is the version in the index.
+    blob(root, ":0", path).map(Some)
 }
 
 /// Every file path in the tree of `rev`.
@@ -179,6 +235,158 @@ pub fn data_dir(root: &Path) -> Result<PathBuf> {
     Ok(common.join("plumb"))
 }
 
+const ASSUME_UNCHANGED: &str = "assume-unchanged";
+const SKIP_WORKTREE: &str = "skip-worktree";
+
+/// Files with an index flag that makes git overlook changes to them.
+///
+/// A sparse checkout sets `skip-worktree` on every file it leaves out. That
+/// hides nothing, so files that are not on disk do not count.
+fn flagged_files(root: &Path) -> Result<Vec<(String, &'static str)>> {
+    let listing = run_git(Some(root), &["ls-files", "-v", "-z"])?;
+    Ok(parse_flags_z(&listing)
+        .into_iter()
+        .filter(|(path, flag)| {
+            *flag != SKIP_WORKTREE || std::fs::symlink_metadata(root.join(path)).is_ok()
+        })
+        .collect())
+}
+
+/// Parses `git ls-files -v -z`: `TAG SPACE PATH NUL ...`. The tag is `S` for
+/// skip-worktree, and lower case for assume-unchanged.
+fn parse_flags_z(output: &str) -> Vec<(String, &'static str)> {
+    output
+        .split('\0')
+        .filter_map(|entry| entry.split_once(' '))
+        .filter_map(|(tag, path)| match tag {
+            "S" | "s" => Some((path.to_string(), SKIP_WORKTREE)),
+            _ if tag.starts_with(|c: char| c.is_ascii_lowercase()) => {
+                Some((path.to_string(), ASSUME_UNCHANGED))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A temporary copy of the index without the flags found by
+/// [`flagged_files`], so that git compares those files as well. The user's
+/// own index stays as it is.
+struct PlainIndex(PathBuf);
+
+impl PlainIndex {
+    fn new(root: &Path, flagged: &[(String, &'static str)]) -> Result<Self> {
+        let index = run_git(Some(root), &["rev-parse", "--git-path", "index"])?;
+        let bytes = std::fs::read(root.join(index.trim_end_matches(['\r', '\n'])))
+            .context("cannot read the git index")?;
+
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let name = format!("plumb-index-{}-{unique}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        // `create_new` never writes to a file or link that is already there.
+        let mut file = std::fs::File::create_new(&path)
+            .with_context(|| format!("cannot create {}", path.display()))?;
+        let copy = PlainIndex(path);
+        file.write_all(&bytes)
+            .context("cannot copy the git index")?;
+        drop(file);
+
+        // Both flags can be set on one file, and git clears one per call.
+        let paths: Vec<&str> = flagged.iter().map(|(p, _)| p.as_str()).collect();
+        for option in ["--no-assume-unchanged", "--no-skip-worktree"] {
+            let args = ["update-index", "-z", option, "--stdin"];
+            succeeded(&args, with_paths(copy.git(root, &args), &paths)?)?;
+        }
+        Ok(copy)
+    }
+
+    fn git(&self, root: &Path, args: &[&str]) -> Command {
+        let mut cmd = git(Some(root), args);
+        cmd.env("GIT_INDEX_FILE", &self.0);
+        cmd
+    }
+}
+
+impl Drop for PlainIndex {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Ignored files and directories, see [`ChangeSet::ignored`]. git does not
+/// descend into ignored directories here, so `node_modules` costs nothing.
+fn ignored_files(root: &Path) -> Result<Vec<String>> {
+    let listing = run_git(
+        Some(root),
+        &[
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        ],
+    )?;
+    let mut all: Vec<String> = listing
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(String::from)
+        .collect();
+    all.sort();
+    // A directory that only holds ignored files is listed together with its
+    // content, which sorts right behind it; the content says more.
+    let mut out: Vec<String> = Vec::new();
+    for path in all {
+        if out
+            .last()
+            .is_some_and(|d| d.ends_with('/') && path.starts_with(d.as_str()))
+        {
+            out.pop();
+        }
+        out.push(path);
+    }
+    Ok(out)
+}
+
+/// The rule that makes git ignore a path.
+#[derive(Debug, PartialEq, Eq)]
+pub struct IgnoreRule {
+    /// The file with the rule, as git names it: relative to the root for a
+    /// `.gitignore`, possibly absolute for a personal file.
+    pub source: String,
+    pub line: String,
+    pub pattern: String,
+}
+
+/// For each path the rule that ignores it, if git names one.
+pub fn ignore_rules(root: &Path, paths: &[&str]) -> Result<BTreeMap<String, IgnoreRule>> {
+    if paths.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let args = ["check-ignore", "-v", "-z", "--stdin"];
+    let out = with_paths(git(Some(root), &args), paths)?;
+    // Exit code 1 only means that none of the paths is ignored.
+    if out.status.code() == Some(1) {
+        return Ok(BTreeMap::new());
+    }
+    let text = String::from_utf8_lossy(&succeeded(&args, out)?).into_owned();
+    let fields: Vec<&str> = text.split('\0').collect();
+    let (records, _) = fields.as_chunks::<4>();
+    Ok(records
+        .iter()
+        .map(|[source, line, pattern, path]| {
+            let rule = IgnoreRule {
+                source: source.to_string(),
+                line: line.to_string(),
+                pattern: pattern.to_string(),
+            };
+            (path.to_string(), rule)
+        })
+        .collect())
+}
+
 /// Changes between `merge-base(base, HEAD)` and the working tree,
 /// including staged, unstaged and untracked files. This is what an agent
 /// has produced so far, whether or not it has committed.
@@ -195,16 +403,34 @@ pub fn collect_changes(base: &str) -> Result<ChangeSet> {
     let head = run_git(Some(r), &["rev-parse", "HEAD"])?.trim().to_string();
 
     // `-z` keeps unusual file names (tabs, newlines) intact.
-    let diff = run_git(
-        Some(r),
-        &[
-            "diff",
-            "--name-status",
-            "-z",
-            "--no-renames",
-            merge_base.as_str(),
-        ],
-    )?;
+    let diff_args = [
+        "diff",
+        "--name-status",
+        "-z",
+        "--no-renames",
+        merge_base.as_str(),
+    ];
+    let mut hidden = BTreeMap::new();
+    let flagged = flagged_files(r)?;
+    let diff = if flagged.is_empty() {
+        run_git(Some(r), &diff_args)?
+    } else {
+        let index = PlainIndex::new(r, &flagged)?;
+        let run = |args: &[&str]| -> Result<String> {
+            let out = index.git(r, args).output().context(NO_GIT)?;
+            Ok(String::from_utf8_lossy(&succeeded(args, out)?).into_owned())
+        };
+        // Without a commit git compares with the index: what differs here
+        // and has a flag is what `git status` keeps quiet about.
+        let unstaged = run(&["diff", "--name-status", "-z", "--no-renames"])?;
+        let flags: BTreeMap<String, &'static str> = flagged.into_iter().collect();
+        for file in parse_name_status_z(&unstaged) {
+            if let Some(flag) = flags.get(&file.path) {
+                hidden.insert(file.path, *flag);
+            }
+        }
+        run(&diff_args)?
+    };
     let mut files = parse_name_status_z(&diff);
 
     let untracked = run_git(
@@ -221,11 +447,15 @@ pub fn collect_changes(base: &str) -> Result<ChangeSet> {
             }),
     );
 
+    let ignored = ignored_files(r)?;
+
     Ok(ChangeSet {
         root,
         merge_base,
         head,
         files,
+        hidden,
+        ignored,
     })
 }
 
@@ -288,6 +518,30 @@ mod tests {
         assert!(parse_name_status_z("").is_empty());
         // A status without a path (truncated output) is dropped, not guessed.
         assert!(parse_name_status_z("M\0").is_empty());
+    }
+
+    #[test]
+    fn parses_index_flags() {
+        let got = parse_flags_z("H a.cs\0h b c.cs\0S d.cs\0s e.cs\0M f.cs\0");
+        let want = [
+            ("b c.cs", ASSUME_UNCHANGED),
+            ("d.cs", SKIP_WORKTREE),
+            ("e.cs", SKIP_WORKTREE),
+        ];
+        let got: Vec<_> = got.iter().map(|(p, f)| (p.as_str(), *f)).collect();
+        assert_eq!(got, want);
+        assert!(parse_flags_z("").is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_file_is_an_error_not_an_absent_one() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("App.csproj")).unwrap();
+        let changes = ChangeSet {
+            root: dir.path().to_path_buf(),
+            ..Default::default()
+        };
+        assert!(changes.read_new("App.csproj").is_err());
     }
 
     #[test]

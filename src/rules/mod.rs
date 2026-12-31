@@ -36,6 +36,13 @@ pub fn run_all(changes: &ChangeSet, policy: &Policy) -> Result<Vec<Finding>> {
     for rule in all(policy)? {
         findings.extend(rule.check(changes)?);
     }
+    for f in &mut findings {
+        if let Some(flag) = changes.hidden.get(&f.file) {
+            f.message.push_str(&format!(
+                " (`git status` does not show this change: the file is marked {flag})"
+            ));
+        }
+    }
     findings.sort_by(|a, b| {
         b.severity
             .cmp(&a.severity)

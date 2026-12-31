@@ -1,7 +1,23 @@
+//! Rule `risky-file`: changes to files that control the build, CI, packages
+//! or the permissions of an agent.
+//!
+//! Such a file can also be ignored by git: agents and tools still read it,
+//! but no diff and no review shows it. Whether the change created it cannot
+//! be proven, a developer may have had it for months, so an ignored file is
+//! never an error:
+//!
+//! | situation                                       | code                       | severity |
+//! |-------------------------------------------------|----------------------------|----------|
+//! | the ignore rule itself was added by the change  | `risky-file.newly-ignored` | warning  |
+//! | any other ignored file                          | `risky-file.ignored`       | info     |
+
 use super::Rule;
 use crate::finding::{Finding, Severity};
-use crate::git::ChangeSet;
+use crate::git::{self, ChangeSet, IgnoreRule};
 use anyhow::Result;
+use std::path::Path;
+
+const RULE: &str = "risky-file";
 
 struct Pattern {
     /// Trailing `/` means "any file under this directory". Otherwise it is a
@@ -126,17 +142,103 @@ fn matches(path: &str, pattern: &str) -> bool {
     }
 }
 
+fn find_pattern(path: &str) -> Option<&'static Pattern> {
+    PATTERNS.iter().find(|p| matches(path, p.path))
+}
+
+/// Risky paths behind one entry of [`ChangeSet::ignored`].
+///
+/// An ignored directory that is risky as a whole (`.claude/`) is one path. In
+/// any other directory only the places that a pattern names are looked at:
+/// `.vscode/` leads to `.vscode/tasks.json`, `node_modules/` to nothing.
+fn risky_ignored(root: &Path, entry: &str) -> Vec<(String, &'static Pattern)> {
+    if let Some(p) = find_pattern(entry) {
+        return vec![(entry.to_string(), p)];
+    }
+    if !entry.ends_with('/') {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for p in PATTERNS {
+        for (slash, _) in p.path.match_indices('/') {
+            let path = format!("{entry}{}", &p.path[slash + 1..]);
+            if matches(&path, p.path) && root.join(&path).exists() {
+                found.push((path, p));
+            }
+        }
+    }
+    found
+}
+
+/// Whether the change added this ignore rule. Only a `.gitignore` in the
+/// repository can prove that; personal ignore files have no history.
+fn is_new_rule(changes: &ChangeSet, rule: &IgnoreRule) -> Result<bool> {
+    let source = Path::new(&rule.source);
+    if source.has_root() || source.file_name() != Some(".gitignore".as_ref()) {
+        return Ok(false);
+    }
+    let before = changes.read_old(&rule.source)?.unwrap_or_default();
+    Ok(!before.lines().any(|l| l.trim_end() == rule.pattern))
+}
+
+/// Findings for risky files that git ignores.
+fn check_ignored(changes: &ChangeSet) -> Result<Vec<Finding>> {
+    let found: Vec<(String, &Pattern)> = changes
+        .ignored
+        .iter()
+        .flat_map(|entry| risky_ignored(&changes.root, entry))
+        .collect();
+    let paths: Vec<&str> = found.iter().map(|(path, _)| path.as_str()).collect();
+    let rules = git::ignore_rules(&changes.root, &paths)?;
+
+    let mut out = Vec::new();
+    for (path, p) in &found {
+        let new_rule = match rules.get(path) {
+            Some(rule) if is_new_rule(changes, rule)? => Some(rule),
+            _ => None,
+        };
+        let (code, severity, message) = match new_rule {
+            Some(rule) => (
+                "risky-file.newly-ignored",
+                p.severity.min(Severity::Warning),
+                format!(
+                    "ignored by git because of a rule this change adds ({}:{} `{}`), so no review will show it: {}",
+                    rule.source, rule.line, rule.pattern, p.why
+                ),
+            ),
+            None => (
+                "risky-file.ignored",
+                Severity::Info,
+                format!(
+                    "ignored by git, so plumb cannot tell whether this change touched it: {}",
+                    p.why
+                ),
+            ),
+        };
+        out.push(Finding::new(
+            RULE,
+            code,
+            severity,
+            path.clone(),
+            None,
+            Some(p.path.to_string()),
+            message,
+        ));
+    }
+    Ok(out)
+}
+
 pub struct RiskyFiles;
 
 impl Rule for RiskyFiles {
     fn check(&self, changes: &ChangeSet) -> Result<Vec<Finding>> {
-        Ok(changes
+        let mut out: Vec<Finding> = changes
             .files
             .iter()
             .filter_map(|file| {
-                let p = PATTERNS.iter().find(|p| matches(&file.path, p.path))?;
+                let p = find_pattern(&file.path)?;
                 Some(Finding::new(
-                    "risky-file",
+                    RULE,
                     "risky-file",
                     p.severity,
                     file.path.clone(),
@@ -145,7 +247,9 @@ impl Rule for RiskyFiles {
                     format!("file {}: {}", file.status.verb(), p.why),
                 ))
             })
-            .collect())
+            .collect();
+        out.extend(check_ignored(changes)?);
+        Ok(out)
     }
 }
 
@@ -166,6 +270,7 @@ mod tests {
                     path: p.to_string(),
                 })
                 .collect(),
+            ..Default::default()
         }
     }
 
@@ -209,6 +314,32 @@ mod tests {
             .unwrap();
         assert_eq!(f.len(), 3);
         assert!(f.iter().all(|x| x.severity == Severity::Error));
+    }
+
+    #[test]
+    fn looks_into_ignored_directories_only_where_a_pattern_points() {
+        let dir = tempfile::tempdir().unwrap();
+        for f in [
+            "web/.vscode/tasks.json",
+            ".config/foo/dotnet-tools.json",
+            ".github/workflows/ci.yml",
+            "node_modules/p/.npmrc",
+        ] {
+            let path = dir.path().join(f);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        let found = |entry: &str| -> Vec<String> {
+            let hits = risky_ignored(dir.path(), entry);
+            hits.into_iter().map(|(path, _)| path).collect()
+        };
+        assert_eq!(found("web/.vscode/"), ["web/.vscode/tasks.json"]);
+        assert_eq!(found(".github/"), [".github/workflows/"]);
+        assert_eq!(found(".claude/"), [".claude/"]);
+        assert_eq!(found(".mcp.json"), [".mcp.json"]);
+        for silent in [".config/", ".config/foo/", "node_modules/", "a.log"] {
+            assert!(found(silent).is_empty(), "{silent}");
+        }
     }
 
     #[test]

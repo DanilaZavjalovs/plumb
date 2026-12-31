@@ -118,6 +118,20 @@ signed yet (see the roadmap).
 | `money-type`, `time-handling`, `rounding` | planned | Domain invariants in configured paths |
 | `personal-data` | planned | Personal data in test fixtures |
 
+### Changes that git does not show
+
+Some changes never appear in `git status` or in a review. plumb looks for them:
+
+| Situation | What plumb does |
+|---|---|
+| a `risky-file` is ignored, and the ignore rule was added by this change | warning |
+| a `risky-file` is ignored by an older or a personal rule | info: it may have been there for months, and plumb cannot tell |
+| a file is marked `assume-unchanged` or `skip-worktree` and differs from what git has | every rule checks it like any other change, and the message names the mark |
+| a sparse checkout leaves a changed file out of the working tree | the version in the index is checked |
+
+An ignored directory such as `node_modules/`, `bin/` or `obj/` is not searched,
+and other ignored files are not reported. Your index is never modified.
+
 ### `nuget-package` in detail
 
 Compares package items (`PackageReference`, `PackageVersion`,

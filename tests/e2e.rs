@@ -159,6 +159,25 @@ fn csproj(packages: &[(&str, &str)]) -> String {
     )
 }
 
+fn check_json(repo: &Repo) -> (i32, Value) {
+    let run = repo.plumb(&["check", "--base", "main", "--format", "json"]);
+    assert_ne!(run.code, 2, "stderr: {}", run.stderr);
+    (run.code, run.json())
+}
+
+/// `(code, severity, file)` for every finding.
+fn codes(report: &Value) -> Vec<(&str, &str, &str)> {
+    report["findings"]
+        .as_array()
+        .expect("findings array")
+        .iter()
+        .map(|f| {
+            let s = |k: &str| f[k].as_str().unwrap_or_default();
+            (s("code"), s("severity"), s("file"))
+        })
+        .collect()
+}
+
 // ---------------------------------------------------------------- basics
 
 #[test]
@@ -738,6 +757,223 @@ fn works_from_a_subdirectory() {
 }
 
 // ----------------------------------------------------------- nuget-source
+
+// ---------------------------------------------------- hidden from git
+
+#[test]
+fn a_risky_file_ignored_by_this_change_is_a_warning() {
+    let repo = Repo::new(&[(".gitignore", "bin/\n")]);
+    repo.branch("feature");
+    repo.write(".gitignore", "bin/\n.mcp.json\n");
+    repo.write(".mcp.json", "{}");
+    let (code, report) = check_json(&repo);
+    assert_eq!(code, 0);
+    assert_eq!(
+        codes(&report),
+        [("risky-file.newly-ignored", "warning", ".mcp.json")],
+        "{report:#}"
+    );
+    assert!(has(
+        &report,
+        "risky-file",
+        "warning",
+        ".mcp.json",
+        "a rule this change adds (.gitignore:2 `.mcp.json`)"
+    ));
+}
+
+#[test]
+fn a_new_gitignore_in_a_subdirectory_counts_as_added_by_this_change() {
+    let repo = Repo::new(&[("src/a.cs", "class A {}")]);
+    repo.branch("feature");
+    repo.write(".cursor/.gitignore", "mcp.json\n");
+    repo.write(".cursor/mcp.json", "{}");
+    let (_, report) = check_json(&repo);
+    assert!(
+        codes(&report).contains(&("risky-file.newly-ignored", "warning", ".cursor/mcp.json")),
+        "{report:#}"
+    );
+}
+
+#[test]
+fn a_risky_file_that_was_already_ignored_is_only_info() {
+    let repo = Repo::new(&[(".gitignore", "# personal\n.mcp.json  \n.claude/\n")]);
+    // Rules outside the repository's files say nothing about this change.
+    repo.write(".git/info/exclude", "nuget.config\n");
+    repo.branch("feature");
+    // The rule itself is not new, wherever it moved in the file.
+    repo.write(".gitignore", "*.log\n.claude/\n.mcp.json\n");
+    repo.write(".mcp.json", "{}");
+    repo.write("nuget.config", "<configuration/>");
+    // One finding for the directory, not one for every file in it.
+    repo.write("web/.claude/settings.local.json", "{}");
+    repo.write("web/.claude/commands/x.md", "x");
+    let (code, report) = check_json(&repo);
+    assert_eq!(code, 0);
+    assert_eq!(
+        codes(&report),
+        [
+            ("risky-file.ignored", "info", ".mcp.json"),
+            ("risky-file.ignored", "info", "nuget.config"),
+            ("risky-file.ignored", "info", "web/.claude/"),
+        ],
+        "{report:#}"
+    );
+    assert!(has(
+        &report,
+        "risky-file",
+        "info",
+        ".mcp.json",
+        "cannot tell whether this change touched it"
+    ));
+}
+
+#[test]
+fn risky_files_inside_an_ignored_directory_are_found() {
+    let repo = Repo::new(&[(".gitignore", ".vscode/\n.config/\n")]);
+    repo.branch("feature");
+    repo.write(".vscode/tasks.json", "{}");
+    repo.write(".vscode/launch.json", "{}");
+    repo.write(".config/other.json", "{}");
+    let (_, report) = check_json(&repo);
+    assert_eq!(
+        codes(&report),
+        [("risky-file.ignored", "info", ".vscode/tasks.json")],
+        "{report:#}"
+    );
+}
+
+#[test]
+fn ordinary_ignored_files_are_not_reported() {
+    let repo = Repo::new(&[(".gitignore", "node_modules/\nbin/\nobj/\n*.log\n.env\n")]);
+    repo.branch("feature");
+    repo.write("build.log", "x");
+    repo.write(".env", "TOKEN=x");
+    // Dependencies and build output bring their own risky names.
+    repo.write("node_modules/pkg/.npmrc", "x");
+    repo.write("node_modules/pkg/.vscode/tasks.json", "{}");
+    repo.write("src/bin/nuget.config", "<configuration/>");
+    repo.write("src/obj/App.csproj.nuget.g.props", "<Project/>");
+    let run = repo.plumb(&["check", "--base", "main"]);
+    assert_eq!(run.code, 0);
+    assert!(run.stdout.contains("no findings"), "{}", run.stdout);
+}
+
+#[test]
+fn changes_hidden_by_index_flags_are_checked() {
+    for flag in ["--assume-unchanged", "--skip-worktree"] {
+        let repo = Repo::new(&[
+            ("plumb.toml", BLOCK_POLICY),
+            (".mcp.json", "{}"),
+            ("App.csproj", &csproj(&[("Dapper", "2.1.0")])),
+            ("src/a.cs", "class A {}"),
+            ("global.json", "{}"),
+        ]);
+        repo.branch("feature");
+        let flagged = [".mcp.json", "App.csproj", "src/a.cs", "global.json"];
+        for path in flagged {
+            repo.git(&["update-index", flag, path]);
+        }
+        repo.write(".mcp.json", "{ \"mcpServers\": {} }");
+        repo.write(
+            "App.csproj",
+            &csproj(&[("Dapper", "2.1.0"), ("Evil.Pkg", "1.0.0")]),
+        );
+        repo.write("src/a.cs", "class A { int x; }");
+        let index = fs::read(repo.path().join(".git/index")).unwrap();
+
+        let (code, report) = check_json(&repo);
+        assert_eq!(code, 1);
+        // `global.json` has the flag but did not change; no rule is
+        // interested in `src/a.cs`.
+        assert_eq!(
+            codes(&report),
+            [
+                ("risky-file", "error", ".mcp.json"),
+                ("nuget.blocked", "error", "App.csproj"),
+            ],
+            "{report:#}"
+        );
+        // `git status` shows nothing, so the message says why.
+        let marked = format!("marked {}", &flag[2..]);
+        assert!(findings(&report).iter().all(|f| f.3.contains(&marked)));
+        assert_eq!(
+            fs::read(repo.path().join(".git/index")).unwrap(),
+            index,
+            "the user's index must not change"
+        );
+    }
+}
+
+#[test]
+fn a_committed_change_with_an_index_flag_is_not_called_hidden() {
+    let repo = Repo::new(&[(".mcp.json", "{}")]);
+    repo.branch("feature");
+    repo.write(".mcp.json", "{ \"mcpServers\": {} }");
+    repo.commit("agent work");
+    repo.git(&["update-index", "--assume-unchanged", ".mcp.json"]);
+    let (_, report) = check_json(&repo);
+    assert_eq!(codes(&report), [("risky-file", "error", ".mcp.json")]);
+    assert!(!findings(&report)[0].3.contains("marked"), "{report:#}");
+}
+
+#[test]
+fn a_deletion_hidden_by_assume_unchanged_is_found() {
+    let repo = Repo::new(&[
+        ("plumb.toml", PRICING_POLICY),
+        ("src/Pricing/Rates.cs", "class R {}"),
+    ]);
+    repo.branch("feature");
+    repo.git(&["update-index", "--assume-unchanged", "src/Pricing/Rates.cs"]);
+    repo.remove("src/Pricing/Rates.cs");
+    let (_, report) = check_json(&repo);
+    assert!(
+        has(
+            &report,
+            "protected-path",
+            "error",
+            "src/Pricing/Rates.cs",
+            "file deleted"
+        ),
+        "{report:#}"
+    );
+}
+
+#[test]
+fn a_sparse_checkout_is_not_a_change() {
+    let repo = Repo::new(&[
+        ("plumb.toml", BLOCK_POLICY),
+        ("src/a.cs", "class A {}"),
+        ("other/.mcp.json", "{}"),
+        ("other/App.csproj", &csproj(&[("Dapper", "2.1.0")])),
+    ]);
+    repo.branch("feature");
+    repo.git(&["sparse-checkout", "set", "src"]);
+    assert!(!repo.path().join("other").exists());
+    let (_, report) = check_json(&repo);
+    assert!(findings(&report).is_empty(), "{report:#}");
+}
+
+#[test]
+fn a_committed_change_outside_the_sparse_checkout_is_checked() {
+    let repo = Repo::new(&[
+        ("plumb.toml", BLOCK_POLICY),
+        ("src/a.cs", "class A {}"),
+        ("other/App.csproj", &csproj(&[("Dapper", "2.1.0")])),
+    ]);
+    repo.branch("feature");
+    repo.write("other/App.csproj", &csproj(&[("Evil.Pkg", "1.0.0")]));
+    repo.commit("agent work");
+    repo.git(&["sparse-checkout", "set", "src"]);
+    assert!(!repo.path().join("other").exists());
+    let (code, report) = check_json(&repo);
+    assert_eq!(
+        codes(&report),
+        [("nuget.blocked", "error", "other/App.csproj")],
+        "{report:#}"
+    );
+    assert_eq!(code, 1);
+}
 
 const NUGET_CONFIG_BASE: &str = r#"<configuration>
   <packageSources>
