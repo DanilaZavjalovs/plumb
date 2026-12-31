@@ -169,7 +169,7 @@ commit and reports each *new* package source:
 
 | Situation | Severity |
 |---|---|
-| source is in `[nuget] allowed_sources` | info |
+| source is in `[nuget] allowed_sources` | info; the message still says when it is plain `http://` |
 | `allowed_sources` is set and the source is not in it | error |
 | plain `http://` (other than localhost) | error |
 | local or network folder | warning |

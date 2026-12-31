@@ -5,7 +5,8 @@
 //!
 //! | situation                                              | severity |
 //! |--------------------------------------------------------|----------|
-//! | in the policy's `[nuget] allowed_sources`              | info     |
+//! | in the policy's `[nuget] allowed_sources` (the message | info     |
+//! | still says when it is plain `http://`)                 |          |
 //! | not in `allowed_sources` while that list is set        | error    |
 //! | plain `http://` (other than localhost)                 | error    |
 //! | local or network folder                                | warning  |
@@ -151,10 +152,17 @@ impl NugetSources {
     fn judge_source(&self, url: &str) -> (Severity, &'static str, String) {
         let shown = redact(url);
         if self.allowed.contains(&normalize_source(url)) {
+            let caution = if is_insecure(url) {
+                ", but it uses plain http: packages can be tampered with in transit"
+            } else {
+                ""
+            };
             (
                 Severity::Info,
                 "source.new-allowed",
-                format!("new package source `{shown}` (approved in [nuget] allowed_sources)"),
+                format!(
+                    "new package source `{shown}` (approved in [nuget] allowed_sources){caution}"
+                ),
             )
         } else if !self.allowed.is_empty() {
             (
@@ -420,6 +428,20 @@ mod tests {
         assert_eq!(f[0].severity, Severity::Error);
         assert_eq!(f[1].code, "source.local");
         assert_eq!(f[1].severity, Severity::Warning);
+    }
+
+    #[test]
+    fn an_allowed_http_source_is_info_but_called_insecure() {
+        let r = rule(&["http://feed.example.com/v3", "http://localhost:5000/v3"]);
+        let new = config_with(&["http://feed.example.com/v3/", "http://localhost:5000/v3"]);
+        let f = r.compare("nuget.config", &Parsed::default(), &new);
+        assert_eq!(f.len(), 2);
+        for finding in &f {
+            assert_eq!(finding.code, "source.new-allowed");
+            assert_eq!(finding.severity, Severity::Info);
+        }
+        assert!(f[0].message.contains("plain http"), "{}", f[0].message);
+        assert!(!f[1].message.contains("plain http"), "{}", f[1].message);
     }
 
     #[test]
