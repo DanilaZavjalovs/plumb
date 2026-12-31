@@ -24,6 +24,10 @@ pub struct Policy {
     /// Settings for the `migration-edited` rule.
     #[serde(default)]
     pub migrations: Migrations,
+
+    /// Settings for the command `plumb prove`.
+    #[serde(default)]
+    pub prove: Option<Prove>,
 }
 
 /// A glob of the policy, matched without regard to case against paths from
@@ -46,6 +50,24 @@ pub struct Migrations {
     /// Globs of files that the rule must not look at.
     #[serde(default)]
     pub exclude: Vec<String>,
+}
+
+/// Commands are lists of arguments: no shell is involved.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Prove {
+    /// Runs the tests and writes TRX or JUnit XML reports to `{results}`.
+    #[serde(default)]
+    pub command: Vec<String>,
+    /// Globs of the files that belong to the tests.
+    #[serde(default)]
+    pub tests: Vec<String>,
+    /// Runs before the tests, for example to install dependencies.
+    #[serde(default)]
+    pub setup: Vec<String>,
+    /// For the setup and the tests of one run together.
+    #[serde(default)]
+    pub timeout_minutes: Option<f64>,
 }
 
 /// Package IDs are compared case-insensitively, like NuGet does.
@@ -137,6 +159,24 @@ pub fn load(changes: &ChangeSet, explicit: Option<&Path>) -> Result<LoadedPolicy
     Ok(LoadedPolicy::none())
 }
 
+/// Only the policy at the merge-base commit, for settings that say what to
+/// run: the change itself must not decide that.
+pub fn load_from_base(changes: &ChangeSet) -> Result<LoadedPolicy> {
+    match changes.read_old(POLICY_FILE)? {
+        Some(text) => LoadedPolicy::parse(&text, "base"),
+        None => Ok(LoadedPolicy::none()),
+    }
+}
+
+/// Whether the plumb.toml in the working copy has settings for `prove`. They
+/// are never used; this is for a helpful message.
+pub fn working_copy_has_prove(changes: &ChangeSet) -> bool {
+    std::fs::read_to_string(changes.root.join(POLICY_FILE))
+        .ok()
+        .and_then(|text| toml::from_str::<Policy>(&text).ok())
+        .is_some_and(|policy| policy.prove.is_some())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,6 +229,24 @@ mod tests {
         assert_eq!(l.policy.migrations.paths, vec!["db/*.sql"]);
         assert_eq!(l.policy.migrations.exclude, vec!["old/**"]);
         assert!(LoadedPolicy::parse("[migrations]\npath = []\n", "explicit").is_err());
+    }
+
+    #[test]
+    fn parses_prove_section() {
+        let text =
+            "[prove]\ncommand = [\"a\", \"{results}\"]\ntests = [\"t/**\"]\ntimeout_minutes = 15\n";
+        let prove = LoadedPolicy::parse(text, "base").unwrap().policy.prove;
+        let prove = prove.unwrap();
+        assert_eq!(prove.command, ["a", "{results}"]);
+        assert_eq!(prove.timeout_minutes, Some(15.0));
+        assert!(prove.setup.is_empty());
+        assert!(LoadedPolicy::parse("[prove]\ncommand = \"a\"\n", "base").is_err());
+        assert!(LoadedPolicy::parse("[prove]\ntest = []\n", "base").is_err());
+        assert!(LoadedPolicy::parse("", "base")
+            .unwrap()
+            .policy
+            .prove
+            .is_none());
     }
 
     #[test]

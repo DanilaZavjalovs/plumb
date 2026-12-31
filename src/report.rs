@@ -1,4 +1,5 @@
 use crate::finding::{Finding, Severity};
+use crate::prove;
 use anyhow::Result;
 use serde::Serialize;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -38,15 +39,65 @@ struct PolicyInfo<'a> {
     sha256: Option<&'a str>,
 }
 
+/// What every report starts with.
 #[derive(Serialize)]
-struct JsonReport<'a> {
+struct Header<'a> {
     version: u32,
     tool: Tool,
     generated_at_unix: u64,
     git: GitInfo<'a>,
     policy: PolicyInfo<'a>,
+}
+
+impl<'a> Header<'a> {
+    fn new(meta: &Meta<'a>) -> Self {
+        Header {
+            version: 1,
+            tool: Tool {
+                name: "plumb",
+                version: env!("CARGO_PKG_VERSION"),
+            },
+            generated_at_unix: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+            git: GitInfo {
+                base: meta.base,
+                merge_base: meta.merge_base,
+                head: meta.head,
+            },
+            policy: PolicyInfo {
+                source: meta.policy_source,
+                sha256: meta.policy_sha256,
+            },
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct JsonReport<'a> {
+    #[serde(flatten)]
+    header: Header<'a>,
     summary: Summary,
     findings: &'a [Finding],
+}
+
+#[derive(Serialize)]
+struct ProveReport<'a> {
+    #[serde(flatten)]
+    header: Header<'a>,
+    #[serde(flatten)]
+    result: &'a prove::Report,
+}
+
+/// The report of `plumb prove`. It has no output of the test run and no
+/// command line: either could hold a secret.
+pub fn render_prove_json(result: &prove::Report, meta: &Meta) -> Result<String> {
+    let header = Header::new(meta);
+    Ok(serde_json::to_string_pretty(&ProveReport {
+        header,
+        result,
+    })?)
 }
 
 fn summarize(findings: &[Finding]) -> Summary {
@@ -87,24 +138,7 @@ pub fn print_human(findings: &[Finding]) {
 /// The machine-readable report, also used as audit evidence (`--evidence`).
 pub fn render_json(findings: &[Finding], meta: &Meta) -> Result<String> {
     let report = JsonReport {
-        version: 1,
-        tool: Tool {
-            name: "plumb",
-            version: env!("CARGO_PKG_VERSION"),
-        },
-        generated_at_unix: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0),
-        git: GitInfo {
-            base: meta.base,
-            merge_base: meta.merge_base,
-            head: meta.head,
-        },
-        policy: PolicyInfo {
-            source: meta.policy_source,
-            sha256: meta.policy_sha256,
-        },
+        header: Header::new(meta),
         summary: summarize(findings),
         findings,
     };

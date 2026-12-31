@@ -169,7 +169,7 @@ pub fn git(dir: Option<&Path>, args: &[&str]) -> Command {
 }
 
 /// Adds to an error about git objects what to do if this is a partial clone.
-fn explain_partial_clone(root: &Path, error: anyhow::Error) -> anyhow::Error {
+pub fn explain_partial_clone(root: &Path, error: anyhow::Error) -> anyhow::Error {
     let settings = r"^(extensions\.partialclone|remote\..*\.promisor)$";
     // `git config` fails if there is no such setting.
     match run_git(Some(root), &["config", "--get-regexp", settings]) {
