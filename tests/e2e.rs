@@ -539,6 +539,33 @@ fn an_unparseable_project_file_is_reported_not_ignored() {
     ));
 }
 
+const BLOCK_POLICY: &str = "[nuget]\nblock = [\"Evil.Pkg\"]\n";
+
+#[test]
+fn a_blocked_package_inside_an_include_list_is_found() {
+    let repo = Repo::new(&[("plumb.toml", BLOCK_POLICY), ("App.csproj", &csproj(&[]))]);
+    repo.branch("feature");
+    repo.write(
+        "App.csproj",
+        &csproj(&[("Good.One; Evil.Pkg ;", "1.0"), ("Good.Two", "1.0")]),
+    );
+    let run = repo.plumb(&["check", "--base", "main", "--format", "json"]);
+    let report = run.json();
+    assert!(
+        has(
+            &report,
+            "nuget-package",
+            "error",
+            "App.csproj",
+            "package `Evil.Pkg` is blocked"
+        ),
+        "{report:#}"
+    );
+    assert_eq!(run.code, 1);
+    // One finding for each of the three packages, none for the empty entry.
+    assert_eq!(findings(&report).len(), 3, "{report:#}");
+}
+
 #[test]
 fn works_from_a_subdirectory() {
     let repo = Repo::new(&[("src/a.cs", "class A {}")]);

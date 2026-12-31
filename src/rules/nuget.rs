@@ -85,6 +85,11 @@ fn child_text(node: &roxmltree::Node<'_, '_>, name: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
+/// Entries of an MSBuild list (`A; B;`), trimmed, without empty ones.
+fn list_entries(list: &str) -> impl Iterator<Item = &str> {
+    list.split(';').map(str::trim).filter(|s| !s.is_empty())
+}
+
 /// Extracts package items from an MSBuild XML file.
 /// Item types are matched case-insensitively, as MSBuild does.
 fn parse_packages(xml: &str) -> Result<Vec<Package>, roxmltree::Error> {
@@ -98,16 +103,12 @@ fn parse_packages(xml: &str) -> Result<Vec<Package>, roxmltree::Error> {
             continue;
         };
         // `Update` adjusts an item declared elsewhere; it still names a package.
-        let Some(id) = node
+        let Some(ids) = node
             .attribute("Include")
             .or_else(|| node.attribute("Update"))
         else {
             continue;
         };
-        let id = id.trim();
-        if id.is_empty() {
-            continue;
-        }
 
         let version = node
             .attribute("Version")
@@ -126,13 +127,16 @@ fn parse_packages(xml: &str) -> Result<Vec<Package>, roxmltree::Error> {
             .and_then(|p| p.attribute("Condition").map(|c| c.trim().to_string()))
             .unwrap_or_default();
 
-        out.push(Package {
-            kind,
-            id: id.to_string(),
-            version,
-            condition: format!("{group}|{own}"),
-            line: doc.text_pos_at(node.range().start).row,
-        });
+        // MSBuild reads `A;B` as two items with the same metadata.
+        for id in list_entries(ids) {
+            out.push(Package {
+                kind,
+                id: id.to_string(),
+                version: version.clone(),
+                condition: format!("{group}|{own}"),
+                line: doc.text_pos_at(node.range().start).row,
+            });
+        }
     }
     Ok(out)
 }
@@ -527,6 +531,29 @@ mod tests {
         assert_eq!(p.len(), 2);
         assert_eq!(p[0].kind, "PackageVersion");
         assert_eq!(p[1].kind, "GlobalPackageReference");
+    }
+
+    #[test]
+    fn splits_item_lists() {
+        let p = parse(
+            r#"<Project><ItemGroup>
+<PackageReference Include="A;B" Version="1.0" />
+<PackageReference Update=" C ; ; D;" Version="2.0" />
+</ItemGroup></Project>"#,
+        );
+        let got: Vec<_> = p
+            .iter()
+            .map(|p| (p.id.as_str(), p.version.as_deref(), p.line))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("A", Some("1.0"), 2),
+                ("B", Some("1.0"), 2),
+                ("C", Some("2.0"), 3),
+                ("D", Some("2.0"), 3),
+            ]
+        );
     }
 
     #[test]
