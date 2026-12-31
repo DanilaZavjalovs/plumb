@@ -85,6 +85,15 @@ fn child_text(node: &roxmltree::Node<'_, '_>, name: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
+/// Metadata of an item, written as an attribute or as a child element.
+fn metadata(node: &roxmltree::Node<'_, '_>, name: &str) -> Option<String> {
+    node.attribute(name)
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(String::from)
+        .or_else(|| child_text(node, name))
+}
+
 /// Entries of an MSBuild list (`A; B;`), trimmed, without empty ones.
 fn list_entries(list: &str) -> impl Iterator<Item = &str> {
     list.split(';').map(str::trim).filter(|s| !s.is_empty())
@@ -110,12 +119,9 @@ fn parse_packages(xml: &str) -> Result<Vec<Package>, roxmltree::Error> {
             continue;
         };
 
-        let version = node
-            .attribute("Version")
-            .or_else(|| node.attribute("VersionOverride"))
-            .map(String::from)
-            .or_else(|| child_text(&node, "Version"))
-            .or_else(|| child_text(&node, "VersionOverride"));
+        // With central package management NuGet uses `VersionOverride` even
+        // if there is a `Version` next to it.
+        let version = metadata(&node, "VersionOverride").or_else(|| metadata(&node, "Version"));
 
         let own = node
             .attribute("Condition")
@@ -587,6 +593,21 @@ mod tests {
                 ("D", Some("2.0"), 3),
             ]
         );
+    }
+
+    #[test]
+    fn version_override_wins_over_version() {
+        let p = parse(
+            r#"<Project><ItemGroup>
+<PackageReference Include="A" Version="1.0" VersionOverride="2.0" />
+<PackageReference Include="B" Version="1.0"><VersionOverride>2.0</VersionOverride></PackageReference>
+<PackageReference Include="C" VersionOverride="2.0"><Version>1.0</Version></PackageReference>
+<PackageReference Include="D" VersionOverride="2.0" />
+<PackageReference Include="E" Version="1.0" VersionOverride="" />
+</ItemGroup></Project>"#,
+        );
+        let got: Vec<_> = p.iter().map(|p| p.version.as_deref().unwrap()).collect();
+        assert_eq!(got, ["2.0", "2.0", "2.0", "2.0", "1.0"]);
     }
 
     #[test]

@@ -567,6 +567,31 @@ fn a_blocked_package_inside_an_include_list_is_found() {
 }
 
 #[test]
+fn a_changed_version_override_is_reported() {
+    let project = |over: &str| {
+        format!(
+            "<Project><ItemGroup><PackageReference Include=\"Dapper\" Version=\"2.1.0\" VersionOverride=\"{over}\" /></ItemGroup></Project>"
+        )
+    };
+    let repo = Repo::new(&[("App.csproj", &project("2.1.0"))]);
+    repo.branch("feature");
+    repo.write("App.csproj", &project("1.50.0"));
+    let report = repo
+        .plumb(&["check", "--base", "main", "--format", "json"])
+        .json();
+    assert!(
+        has(
+            &report,
+            "nuget-package",
+            "warning",
+            "App.csproj",
+            "downgraded 2.1.0 -> 1.50.0"
+        ),
+        "{report:#}"
+    );
+}
+
+#[test]
 fn works_from_a_subdirectory() {
     let repo = Repo::new(&[("src/a.cs", "class A {}")]);
     repo.branch("feature");
