@@ -16,11 +16,14 @@
 //! | Flyway  | `V<version>__*.sql` below `db/migration/`         | file name |
 //! | Prisma  | `*/migration.sql` with `migration_lock.toml` in   | folder    |
 //! |         | the folder above                                  | name      |
+//! | other   | `[migrations] paths` in the policy                | path      |
 
 use super::Rule;
 use crate::finding::{Finding, Severity};
 use crate::git::{decode, ChangeSet, Status};
+use crate::policy::{glob, Migrations};
 use anyhow::Result;
+use globset::GlobMatcher;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const RULE: &str = "migration-edited";
@@ -28,11 +31,16 @@ const RULE: &str = "migration-edited";
 /// The end of the name of the file that EF Core generates for a migration.
 const DESIGNER: &str = ".Designer.cs";
 
+/// Prisma writes this file into the folder with the migrations.
+const PRISMA_LOCK: &str = "migration_lock.toml";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Tool {
     EfCore,
     Flyway,
     Prisma,
+    /// Named by the policy.
+    Other,
 }
 
 impl Tool {
@@ -48,6 +56,9 @@ impl Tool {
             Tool::Prisma => {
                 "Prisma does not run it again on a database that already has it; `migrate deploy` only warns"
             }
+            Tool::Other => {
+                "most tools do not run a migration again, so a database that already has it may not get this change"
+            }
         }
     }
 
@@ -57,6 +68,7 @@ impl Tool {
             Tool::EfCore => "EF Core goes by the ID",
             Tool::Flyway => "Flyway goes by the file name",
             Tool::Prisma => "Prisma goes by the folder name",
+            Tool::Other => "many tools go by the name or path",
         }
     }
 }
@@ -77,14 +89,45 @@ struct Migration {
 /// Gives the text of a file at one side of the comparison.
 type Read<'a> = &'a dyn Fn(&str) -> Result<Option<String>>;
 
-fn identify(path: &str, read: Read) -> Result<Option<Migration>> {
-    if let Some(migration) = ef_core(path, read)? {
-        return Ok(Some(migration));
+/// The `[migrations]` section of the policy.
+struct Settings {
+    paths: Vec<GlobMatcher>,
+    exclude: Vec<GlobMatcher>,
+}
+
+impl Settings {
+    fn excludes(&self, path: &str) -> bool {
+        self.exclude.iter().any(|glob| glob.is_match(path))
     }
-    if let Some(migration) = flyway(path) {
-        return Ok(Some(migration));
+
+    fn identify(&self, path: &str, read: Read) -> Result<Option<Migration>> {
+        if let Some(migration) = ef_core(path, read)? {
+            return Ok(Some(migration));
+        }
+        if let Some(migration) = flyway(path) {
+            return Ok(Some(migration));
+        }
+        if let Some(migration) = prisma(path, read)? {
+            return Ok(Some(migration));
+        }
+        Ok(self.other(path))
     }
-    prisma(path, read)
+
+    fn other(&self, path: &str) -> Option<Migration> {
+        let (folder, name) = split(path);
+        // These lie next to migrations and are meant to change.
+        let helper = name.ends_with("ModelSnapshot.cs")
+            || name.starts_with("R__") && name.ends_with(".sql")
+            || name == PRISMA_LOCK;
+        let named = !helper && self.paths.iter().any(|glob| glob.is_match(path));
+        named.then(|| Migration {
+            tool: Tool::Other,
+            id: path.to_string(),
+            folder: folder.to_string(),
+            main: path.to_string(),
+            designer: None,
+        })
+    }
 }
 
 /// Repeatable migrations (`R__*.sql`) are meant to be edited: Flyway runs
@@ -117,7 +160,7 @@ fn prisma(path: &str, read: Read) -> Result<Option<Migration>> {
         return Ok(None);
     };
     let (folder, name) = split(own_folder);
-    if read(&format!("{folder}migration_lock.toml"))?.is_none() {
+    if read(&format!("{folder}{PRISMA_LOCK}"))?.is_none() {
         return Ok(None);
     }
     Ok(Some(Migration {
@@ -280,10 +323,10 @@ impl<'a> Changed<'a> {
     }
 
     /// Looks for migrations among the added files.
-    fn find_arrived(&mut self) -> Result<()> {
+    fn find_arrived(&mut self, settings: &Settings) -> Result<()> {
         let mut found: Vec<Migration> = Vec::new();
         for path in self.added.iter().filter(|p| !self.deleted.contains(*p)) {
-            if let Some(migration) = identify(path, &|p| self.read_new(p))? {
+            if let Some(migration) = settings.identify(path, &|p| self.read_new(p))? {
                 if !found.contains(&migration) {
                     found.push(migration);
                 }
@@ -386,7 +429,7 @@ fn finding(
     )
 }
 
-pub struct MigrationEdited;
+pub struct MigrationEdited(Settings);
 
 /// Said about every migration that is still there.
 fn known(id: &str, moved: Option<&String>) -> String {
@@ -441,10 +484,18 @@ fn renamed(migration: &Migration, new: &str, severity: Severity, effect: &str) -
 }
 
 impl MigrationEdited {
+    pub fn new(cfg: &Migrations) -> Result<Self> {
+        let globs = |all: &[String]| all.iter().map(|p| glob(p)).collect::<Result<_>>();
+        Ok(Self(Settings {
+            paths: globs(&cfg.paths)?,
+            exclude: globs(&cfg.exclude)?,
+        }))
+    }
+
     fn judge(&self, migration: &Migration, changed: &mut Changed) -> Result<Verdict> {
         match migration.tool {
             Tool::EfCore => self.judge_ef_core(migration, changed),
-            Tool::Flyway | Tool::Prisma => self.judge_file(migration, changed),
+            Tool::Flyway | Tool::Prisma | Tool::Other => self.judge_file(migration, changed),
         }
     }
 
@@ -461,10 +512,14 @@ impl MigrationEdited {
             (State::Whitespace, _) => whitespace(migration, main, moved),
             (State::Same, None) => return Ok(Verdict::Silent),
             (State::Same, Some(new)) => {
-                let there = identify(new, &|p| changed.read_new(p))?;
+                let there = self.0.identify(new, &|p| changed.read_new(p))?;
                 let there = there.filter(|m| m.tool == migration.tool);
                 let (severity, effect) = match there {
                     Some(m) if m.id == migration.id => (Severity::Info, "and that is the same"),
+                    _ if migration.tool == Tool::Other => (
+                        Severity::Error,
+                        "so this can count as another migration. Restore the path",
+                    ),
                     Some(_) => (
                         Severity::Error,
                         "so it takes this for another migration. Restore the name",
@@ -485,6 +540,7 @@ impl MigrationEdited {
         let same_id = |m: &&Migration| m.tool == Tool::EfCore && m.id.eq_ignore_ascii_case(id);
         let home = changed.arrived.iter().find(same_id).cloned();
         let designer = migration.designer.as_ref();
+        let designer = designer.filter(|path| !self.0.excludes(path));
         // Only one of the two files may have arrived; then it is the main one.
         let (home_designer, home_main): (Vec<String>, Vec<String>) = home
             .into_iter()
@@ -516,10 +572,12 @@ impl MigrationEdited {
                 new_id = changed.read_new(path)?.and_then(|text| ef_id(&text));
             }
         }
-        if !new_id
+        let same_id = new_id
             .as_ref()
-            .is_some_and(|new| new.eq_ignore_ascii_case(id))
-        {
+            .is_some_and(|new| new.eq_ignore_ascii_case(id));
+        // The ID can be in a file that the policy excludes.
+        let excluded = designer.is_none() && migration.designer.is_some();
+        if !same_id && !excluded {
             let (what, effect) = match &new_id {
                 Some(new) => (
                     format!("its ID was changed to `{new}`"),
@@ -603,15 +661,15 @@ impl Rule for MigrationEdited {
     fn check(&self, changes: &ChangeSet) -> Result<Vec<Finding>> {
         let mut changed = Changed::new(changes);
         let mut at_base: BTreeMap<String, Migration> = BTreeMap::new();
-        for path in &changed.touched {
-            if let Some(migration) = identify(path, &|p| changes.read_old(p))? {
+        for path in changed.touched.iter().filter(|p| !self.0.excludes(p)) {
+            if let Some(migration) = self.0.identify(path, &|p| changes.read_old(p))? {
                 at_base.insert(migration.main.clone(), migration);
             }
         }
         if at_base.is_empty() {
             return Ok(Vec::new());
         }
-        changed.find_arrived()?;
+        changed.find_arrived(&self.0)?;
 
         let mut out = Vec::new();
         let mut deleted: BTreeMap<&str, Vec<&Migration>> = BTreeMap::new();

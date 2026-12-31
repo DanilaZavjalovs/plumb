@@ -1,9 +1,9 @@
 use super::Rule;
 use crate::finding::Finding;
 use crate::git::ChangeSet;
-use crate::policy::{Policy, Protected};
-use anyhow::{Context, Result};
-use globset::{GlobBuilder, GlobMatcher};
+use crate::policy::{glob, Policy, Protected};
+use anyhow::Result;
+use globset::GlobMatcher;
 
 /// Flags any change under a path the policy marks as needing a named owner.
 pub struct ProtectedPaths {
@@ -14,11 +14,7 @@ impl ProtectedPaths {
     pub fn new(policy: &Policy) -> Result<Self> {
         let mut entries = Vec::new();
         for p in &policy.protected {
-            let glob = GlobBuilder::new(&p.path)
-                .case_insensitive(true)
-                .build()
-                .with_context(|| format!("invalid glob `{}` in policy", p.path))?;
-            entries.push((glob.compile_matcher(), p.clone()));
+            entries.push((glob(&p.path)?, p.clone()));
         }
         Ok(Self { entries })
     }

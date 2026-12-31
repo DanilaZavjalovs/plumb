@@ -1833,6 +1833,107 @@ fn migration_sql_without_a_prisma_lock_file_is_silent() {
 }
 
 #[test]
+fn the_policy_can_name_other_migrations() {
+    let policy = "[migrations]\npaths = [\"db/changes/**/*.sql\", \"DB/more/*\"]\n";
+    let files = [
+        ("plumb.toml", policy),
+        ("db/changes/001.sql", "SELECT 1;"),
+        ("db/changes/deep/002.sql", "SELECT 2;"),
+        ("db/changes/readme.md", "text"),
+        ("db/more/003.xml", "<a/>"),
+        // Not migrations, whatever the policy says.
+        ("db/more/R__views.sql", "SELECT 4;"),
+        ("db/more/AppContextModelSnapshot.cs", "class S {}"),
+        ("db/more/migration_lock.toml", "a = 1"),
+    ];
+    let repo = Repo::new(&files);
+    repo.branch("feature");
+    repo.write("db/changes/004.sql", "SELECT 4;");
+    for (path, _) in &files[3..] {
+        if !path.ends_with(".xml") {
+            repo.write(path, "changed");
+        }
+    }
+    let (_, report) = check_json(&repo);
+    assert_eq!(codes(&report), [], "new and other files");
+
+    repo.write("db/changes/001.sql", "SELECT 1; SELECT 2;");
+    repo.write("db/more/003.xml", "<a />");
+    move_file(&repo, "db/changes/deep/002.sql", "db/changes/deep/005.sql");
+    let (code, report) = check_json(&repo);
+    let want = [
+        ("migration-edited", "error", "db/changes/001.sql"),
+        (
+            "migration-edited.renamed",
+            "error",
+            "db/changes/deep/002.sql",
+        ),
+        ("migration-edited.whitespace", "warning", "db/more/003.xml"),
+    ];
+    assert_eq!(codes(&report), want, "{report:#}");
+    assert_eq!(code, 1);
+}
+
+#[test]
+fn the_policy_can_exclude_migrations() {
+    let policy = "[migrations]\nexclude = [\"legacy/**\", \"*.designer.cs\"]\n";
+    let repo = Repo::new(&[("plumb.toml", policy)]);
+    write_ef(&repo, "legacy/Migrations", INIT, "CREATE TABLE T");
+    write_ef(&repo, EF, PRICES, "CREATE TABLE T");
+    repo.commit("migrations");
+    repo.branch("feature");
+    write_ef(&repo, "legacy/Migrations", INIT, "CREATE TABLE T2");
+    let designer = format!("{EF}/{PRICES}.Designer.cs");
+    repo.write(&designer, &ef_designer(PRICES).replace("AppContext", "C"));
+    let (_, report) = check_json(&repo);
+    assert_eq!(codes(&report), []);
+    // The other file of the migration is still checked.
+    repo.write(
+        &format!("{EF}/{PRICES}.cs"),
+        &ef_up(PRICES, "CREATE TABLE T2"),
+    );
+    let (_, report) = check_json(&repo);
+    only(&report, "migration-edited", "error");
+    repo.remove(&designer);
+    repo.remove(&format!("{EF}/{PRICES}.cs"));
+    let (_, report) = check_json(&repo);
+    only(&report, "migration-edited.deleted", "error");
+}
+
+#[test]
+fn a_change_cannot_exclude_its_own_migration() {
+    let repo = ef_repo(&[INIT]);
+    repo.git(&["checkout", "-q", "main"]);
+    repo.write("plumb.toml", "[migrations]\n");
+    repo.commit("policy");
+    repo.git(&["checkout", "-q", "-B", "work", "feature"]);
+    repo.git(&["merge", "-q", "main"]);
+    repo.git(&["branch", "-q", "-f", "main", "work"]);
+    write_ef(&repo, EF, INIT, "CREATE TABLE T2");
+    repo.write("plumb.toml", "[migrations]\nexclude = [\"**\"]\n");
+    let (code, report) = check_json(&repo);
+    let found = with_code(&report, "migration-edited");
+    assert_eq!(found.len(), 1, "{report:#}");
+    assert_eq!(code, 1);
+}
+
+#[test]
+fn a_mistake_in_the_migrations_policy_is_a_tool_error() {
+    for text in [
+        "path = []",
+        "paths = \"db/**\"",
+        "paths = [\"db/[\"]",
+        "exclude = [\"{\"]",
+    ] {
+        let policy = format!("[migrations]\n{text}\n");
+        let repo = Repo::new(&[("plumb.toml", policy.as_str())]);
+        let run = repo.plumb(&["check", "--base", "main"]);
+        assert_eq!(run.code, 2, "{text}: {}", run.stdout);
+        assert!(!run.stderr.is_empty(), "{text}");
+    }
+}
+
+#[test]
 fn an_edited_migration_with_an_index_flag_is_found() {
     let repo = ef_repo(&[INIT]);
     let up = format!("{EF}/{INIT}.cs");

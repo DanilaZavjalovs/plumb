@@ -1,6 +1,7 @@
 use crate::finding::Severity;
 use crate::git::ChangeSet;
 use anyhow::{Context, Result};
+use globset::{GlobBuilder, GlobMatcher};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -19,6 +20,32 @@ pub struct Policy {
     /// Settings for the `nuget-package` rule.
     #[serde(default)]
     pub nuget: Nuget,
+
+    /// Settings for the `migration-edited` rule.
+    #[serde(default)]
+    pub migrations: Migrations,
+}
+
+/// A glob of the policy, matched without regard to case against paths from
+/// the repository root. `*` also matches `/`.
+pub fn glob(pattern: &str) -> Result<GlobMatcher> {
+    let glob = GlobBuilder::new(pattern)
+        .case_insensitive(true)
+        .build()
+        .with_context(|| format!("invalid glob `{pattern}` in policy"))?;
+    Ok(glob.compile_matcher())
+}
+
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Migrations {
+    /// Globs of files that are migrations, besides those that plumb
+    /// recognizes by itself.
+    #[serde(default)]
+    pub paths: Vec<String>,
+    /// Globs of files that the rule must not look at.
+    #[serde(default)]
+    pub exclude: Vec<String>,
 }
 
 /// Package IDs are compared case-insensitively, like NuGet does.
@@ -153,6 +180,15 @@ mod tests {
         let l = LoadedPolicy::parse("", "explicit").unwrap();
         assert!(l.policy.nuget.allow.is_empty() && l.policy.nuget.block.is_empty());
         assert!(LoadedPolicy::parse("[nuget]\nalow = []\n", "explicit").is_err());
+    }
+
+    #[test]
+    fn parses_migrations_section() {
+        let text = "[migrations]\npaths = [\"db/*.sql\"]\nexclude = [\"old/**\"]\n";
+        let l = LoadedPolicy::parse(text, "explicit").unwrap();
+        assert_eq!(l.policy.migrations.paths, vec!["db/*.sql"]);
+        assert_eq!(l.policy.migrations.exclude, vec!["old/**"]);
+        assert!(LoadedPolicy::parse("[migrations]\npath = []\n", "explicit").is_err());
     }
 
     #[test]

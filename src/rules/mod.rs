@@ -28,7 +28,7 @@ fn all(policy: &Policy) -> Result<Vec<Box<dyn Rule>>> {
         Box::new(nuget::NugetPackages::new(&policy.nuget)),
         Box::new(nuget_source::NugetSources::new(&policy.nuget)),
         Box::new(nested_repo::NestedRepos),
-        Box::new(migration_edited::MigrationEdited),
+        Box::new(migration_edited::MigrationEdited::new(&policy.migrations)?),
     ];
     Ok(rules)
 }
