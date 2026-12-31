@@ -227,7 +227,8 @@ fn ef_id(text: &str) -> Option<String> {
             let rest = rest.strip_prefix("Attribute").unwrap_or(rest);
             let rest = rest.trim_start().strip_prefix('(')?;
             let rest = rest.trim_start().strip_prefix('"')?;
-            Some(rest.split_once('"')?.0.to_string())
+            // It is printed, and an escape sequence could hide other findings.
+            Some(rest.split_once('"')?.0.escape_debug().to_string())
         })
     })
 }
@@ -514,22 +515,25 @@ impl MigrationEdited {
             (State::Same, Some(new)) => {
                 let there = self.0.identify(new, &|p| changed.read_new(p))?;
                 let there = there.filter(|m| m.tool == migration.tool);
+                let id = &migration.id;
                 let (severity, effect) = match there {
-                    Some(m) if m.id == migration.id => (Severity::Info, "and that is the same"),
+                    Some(m) if m.id == *id => (Severity::Info, "and that is the same".to_string()),
                     _ if migration.tool == Tool::Other => (
                         Severity::Error,
-                        "so this can count as another migration. Restore the path",
+                        "so this can count as another migration. Restore the path".to_string(),
                     ),
                     Some(_) => (
                         Severity::Error,
-                        "so it takes this for another migration. Restore the name",
+                        format!("so it will not find `{id}` any more. Restore the name"),
                     ),
                     None => (
                         Severity::Error,
-                        "and by default does not take this for a migration. Restore the path",
+                        format!(
+                            "and by default it will not find `{id}` any more. Restore the path"
+                        ),
                     ),
                 };
-                renamed(migration, new, severity, effect)
+                renamed(migration, new, severity, &effect)
             }
         };
         Ok(Verdict::Finding(result))
@@ -730,6 +734,16 @@ mod tests {
         ] {
             assert_eq!(id(line), None, "{line}");
         }
+    }
+
+    #[test]
+    fn an_id_cannot_control_the_terminal() {
+        let id = |text: &str| ef_id(&format!("[Migration(\"{text}\")]")).unwrap();
+        assert_eq!(id("1_A\u{1b}[2K\u{202e}"), "1_A\\u{1b}[2K\\u{202e}");
+        assert_eq!(
+            id("1_\u{426}\u{435}\u{43d}\u{44b}"),
+            "1_\u{426}\u{435}\u{43d}\u{44b}"
+        );
     }
 
     #[test]

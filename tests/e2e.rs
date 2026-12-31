@@ -1717,6 +1717,9 @@ fn a_renamed_flyway_migration_is_one_error() {
         let finding = only(&report, "migration-edited.renamed", "error");
         assert_eq!(finding["file"], old);
         assert_eq!(finding["subject"], new);
+        // True for a repeatable migration too, which Flyway does find.
+        let text = "will not find `V1__init.sql` any more";
+        assert!(message(finding).contains(text), "{report:#}");
         assert_eq!(code, 1);
     }
 }
