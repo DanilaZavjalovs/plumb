@@ -29,3 +29,11 @@ watch = ["Contoso.Internal.Claims"]
 # Approved package sources (rule `nuget-source`). Once this list is set, any
 # other new source in nuget.config is an error.
 allowed_sources = ["https://api.nuget.org/v3/index.json"]
+
+# Database migrations (rule `migration-edited`). EF Core, Flyway and Prisma are
+# recognized without any setting. Both lists contain globs.
+[migrations]
+# Files of other tools that must not change once they are in the base branch.
+paths = ["db/changes/**/*.sql"]
+# Files this rule does not look at.
+exclude = ["src/Legacy/Migrations/**"]

@@ -9,9 +9,9 @@ needs a reason a reviewer can read.
 ## Now: v0.1 (pre-alpha)
 
 Done: CLI skeleton, git change collection (including untracked files),
-`risky-file`, `protected-path`, `nuget-package`, `nuget-source`, policy read
-from the merge-base, evidence report, and the feedback loop for tuning
-(`check --record`, `label`, `stats`).
+`risky-file`, `protected-path`, `nuget-package`, `nuget-source`, `nested-repo`,
+`migration-edited`, policy read from the merge-base, evidence report, and the
+feedback loop for tuning (`check --record`, `label`, `stats`).
 
 **Verified so far:** CI builds the code and passes all unit and end-to-end
 tests on Linux, macOS and Windows.

@@ -86,6 +86,8 @@ watch = ["Contoso.Internal.Claims"]    # your own IDs: imitations of them are re
 allowed_sources = ["https://api.nuget.org/v3/index.json"]  # any other new source is an error
 ```
 
+`[migrations]` is described under [`migration-edited`](#migration-edited-in-detail).
+
 ## Evidence
 
 `--evidence plumb-evidence.json` writes a record you can keep as a CI artifact
@@ -118,6 +120,7 @@ signed yet (see the roadmap).
 | `protected-path` | shipped | Changes under paths the policy assigns to a named owner |
 | `nuget-package` | shipped | New or changed NuGet packages in `.csproj`, `.fsproj`, `.vbproj`, `.proj`, `.props`, `.targets`: blocked, non-ASCII and look-alike names, floating versions, downgrades |
 | `nuget-source` | shipped | New package sources in `nuget.config`: not in `allowed_sources`, plain `http://`, local folders, cleartext passwords |
+| `migration-edited` | shipped | Database migrations (EF Core, Flyway, Prisma, or named by the policy) that are already in the base branch and were edited, deleted or renamed |
 | `nested-repo` | shipped | Folders that are git repositories of their own (clones, worktrees, submodules): plumb says that it did not check them |
 | `weakened-test` | next | Skipped or removed tests and assertions (C#) |
 | `money-type`, `time-handling`, `rounding` | planned | Domain invariants in configured paths |
@@ -176,6 +179,52 @@ Limits you should know about:
 - Known vulnerabilities are out of scope: use `dotnet list package --vulnerable`.
 - `Directory.Packages.props` is reported by `risky-file` as info only, because
   this rule gives the per-package detail.
+
+### `migration-edited` in detail
+
+A migration tool keeps a record in each database of what has run there. If a
+migration is edited after that, the tool does not run it again, or it stops
+with a checksum error, and the databases drift apart. The rule reports changes
+to migrations that exist at the merge-base commit. A new migration is never
+reported, however often it is edited in the branch.
+
+plumb cannot know whether a migration has already run anywhere. The message
+only says that it is in the base branch.
+
+| Tool | Recognized by | The tool goes by |
+|---|---|---|
+| EF Core | `<14 digits>_<Name>.cs` with `[Migration("...")]` in it or in the `.Designer.cs` next to it | the ID in the attribute |
+| Flyway | `V<version>__*.sql` below `db/migration/` | the file name |
+| Prisma | `*/migration.sql` with `migration_lock.toml` in the folder above | the folder name |
+| any other | `[migrations] paths` in the policy | the path |
+
+| Situation | Severity |
+|---|---|
+| edited | error |
+| deleted | error; several in one folder, as in a squash, are one finding |
+| EF Core: the ID was changed or removed | error |
+| moved or renamed, and what the tool goes by has changed | error |
+| moved or renamed, but what the tool goes by is the same | info |
+| only whitespace, line endings or the encoding were changed | warning |
+| EF Core: only the generated `.Designer.cs` was edited or deleted | warning |
+
+Never reported: `*ModelSnapshot.cs` (EF Core changes it with every migration),
+repeatable Flyway migrations (`R__*.sql`) and `migration_lock.toml`.
+
+```toml
+[migrations]
+paths = ["db/changes/**/*.sql"]   # in addition to what plumb recognizes
+exclude = ["legacy/**"]           # files this rule does not look at
+```
+
+Limits you should know about:
+
+- Migrations of EF6 and FluentMigrator, and Flyway migrations outside of
+  `db/migration/` or with another prefix, are only checked if `paths` names them.
+- A changed `namespace` or comment counts as an edit, although EF Core does not
+  care about it.
+- A Flyway or Prisma migration that was moved and edited at the same time is
+  reported as deleted.
 
 ### `nuget-source` in detail
 

@@ -69,6 +69,8 @@ The gap: deterministic, offline, diff-level checks that an agent can read, a rev
 | protected-path | Shipped | Changes under paths the policy assigns to a named owner |
 | nuget-package | Shipped | New or changed NuGet packages: blocked, non-ASCII and look-alike names, floating versions, downgrades |
 | nuget-source | Shipped | New package sources in nuget.config: not on the allowed list, plain http, local folders, cleartext passwords |
+| migration-edited | Shipped | EF Core, Flyway and Prisma migrations that are already in the base branch and were edited, deleted or renamed |
+| nested-repo | Shipped | Folders that are git repositories of their own: Plumb says that it did not check them |
 | weakened-test | Next | Skipped or removed tests and assertions in C# |
 | money-type, time-handling, rounding | Planned | Domain invariants in configured paths, such as decimal replaced by double |
 | personal-data | Planned | Personal data in test fixtures |
