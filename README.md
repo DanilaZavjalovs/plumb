@@ -162,8 +162,6 @@ Limits you should know about:
   `AWSSDK.SNS`) can trigger false look-alike warnings; add them to `allow`.
 - Versions from MSBuild properties (`$(Foo)`) are compared as text, not
   resolved. Removed packages are not reported.
-- `VersionOverride` wins even in a project without central package
-  management, where NuGet would use `Version`.
 - UTF-8 and UTF-16 files are read; UTF-16 needs a byte order mark, as in
   MSBuild itself.
 - Known vulnerabilities are out of scope: use `dotnet list package --vulnerable`.

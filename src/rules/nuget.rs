@@ -133,8 +133,7 @@ fn parse_packages(xml: &str) -> Result<Vec<Package>, roxmltree::Error> {
             continue;
         };
 
-        // With central package management NuGet uses `VersionOverride` even
-        // if there is a `Version` next to it.
+        // NuGet uses `VersionOverride` even if there is a `Version` next to it.
         let version = metadata(&node, "VersionOverride").or_else(|| metadata(&node, "Version"));
 
         let own = node
