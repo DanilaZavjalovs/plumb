@@ -182,8 +182,41 @@ fn parse_version(v: &str) -> Option<([u64; 4], Option<String>)> {
     Some((out, pre))
 }
 
-/// Approximate version order: numeric parts first, a release sorts after its
-/// pre-releases, pre-release labels compare as text.
+/// Order of two pre-release identifiers (already lower-case), by SemVer 2.0:
+/// numbers compare as numbers and sort before text.
+fn compare_identifiers(a: &str, b: &str) -> Ordering {
+    let is_number = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    match (is_number(a), is_number(b)) {
+        (true, true) => {
+            // Compared as digits, so no number is too long.
+            let (a, b) = (a.trim_start_matches('0'), b.trim_start_matches('0'));
+            a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+        }
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        (false, false) => a.cmp(b),
+    }
+}
+
+/// Order of two pre-release labels: identifier by identifier; when one label
+/// is the beginning of the other, the shorter one is lower.
+fn compare_prerelease(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a.split('.'), b.split('.'));
+    loop {
+        let order = match (a.next(), b.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => Ordering::Less,
+            (Some(_), None) => Ordering::Greater,
+            (Some(x), Some(y)) => compare_identifiers(x, y),
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+}
+
+/// Version order as in NuGet: numeric parts first, a release sorts after its
+/// pre-releases, pre-release labels follow SemVer 2.0 and ignore case.
 fn compare_versions(a: &str, b: &str) -> Option<Ordering> {
     let (an, ap) = parse_version(a)?;
     let (bn, bp) = parse_version(b)?;
@@ -191,7 +224,7 @@ fn compare_versions(a: &str, b: &str) -> Option<Ordering> {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Greater,
         (Some(_), None) => Ordering::Less,
-        (Some(x), Some(y)) => x.cmp(y),
+        (Some(x), Some(y)) => compare_prerelease(x, y),
     }))
 }
 
@@ -610,6 +643,37 @@ mod tests {
     }
 
     #[test]
+    fn prerelease_labels_follow_semver() {
+        // Each version is lower than the next one. The first eight are the
+        // example from semver.org, section 11.
+        let ascending = [
+            "1.0.0-alpha",
+            "1.0.0-alpha.1",
+            "1.0.0-alpha.beta",
+            "1.0.0-beta",
+            "1.0.0-beta.2",
+            "1.0.0-beta.11",
+            "1.0.0-rc.1",
+            "1.0.0",
+            "2.0.0-beta.9",
+            "2.0.0-beta.10",
+            "2.0.0-beta.99999999999999999999",
+            "2.0.0-beta.100000000000000000000",
+        ];
+        for (i, a) in ascending.iter().enumerate() {
+            for (j, b) in ascending.iter().enumerate() {
+                assert_eq!(compare_versions(a, b), Some(i.cmp(&j)), "{a} vs {b}");
+            }
+        }
+        // Text is compared without regard to case, and has no numeric part.
+        let equal = Some(Ordering::Equal);
+        assert_eq!(compare_versions("1.0.0-RC.1", "1.0.0-rc.1"), equal);
+        assert_eq!(compare_versions("1.0.0-rc.01", "1.0.0-rc.1"), equal);
+        let greater = Some(Ordering::Greater);
+        assert_eq!(compare_versions("1.0.0-beta9", "1.0.0-beta10"), greater);
+    }
+
+    #[test]
     fn unresolvable_versions_do_not_compare() {
         assert_eq!(compare_versions("1.*", "1.0"), None);
         assert_eq!(compare_versions("$(DapperVersion)", "1.0"), None);
@@ -709,6 +773,11 @@ mod tests {
         let down = judged(&c, changed("Dapper", "2.1.0", "2.0.0"), &[]);
         assert_eq!(down[0].severity, Severity::Warning);
         assert!(down[0].message.contains("downgraded"));
+
+        let pre = judged(&c, changed("Dapper", "2.0.0-beta.9", "2.0.0-beta.10"), &[]);
+        assert_eq!(pre[0].code, "nuget.upgrade");
+        let pre = judged(&c, changed("Dapper", "2.0.0-beta.10", "2.0.0-beta.9"), &[]);
+        assert_eq!(pre[0].code, "nuget.downgrade");
 
         let prop = judged(&c, changed("Dapper", "2.1.0", "$(DapperVersion)"), &[]);
         assert_eq!(prop[0].severity, Severity::Info);
