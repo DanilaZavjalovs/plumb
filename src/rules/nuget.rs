@@ -1,8 +1,8 @@
 //! Rule `nuget-package`: new or changed NuGet package references.
 //!
 //! For every changed project or MSBuild file (`.csproj`, `.fsproj`, `.vbproj`,
-//! `.props`, `.targets`) the package items are read from the working tree and
-//! from the merge-base commit and compared. Reported:
+//! `.proj`, `.props`, `.targets`) the package items are read from the working
+//! tree and from the merge-base commit and compared. Reported:
 //!
 //! | situation                                         | severity |
 //! |---------------------------------------------------|----------|
@@ -10,13 +10,14 @@
 //! | package ID has non-ASCII characters               | error    |
 //! | new package that looks like a popular one         | warning  |
 //! | new package not used anywhere else in the repo    | warning  |
+//! | new item whose name is an expression (`$(Foo)`)   | warning  |
 //! | floating version (`1.*`)                          | warning  |
 //! | version downgrade                                 | warning  |
 //! | new package that is allowed or already used       | info     |
 //! | version upgrade or other version change           | info     |
 //!
-//! Removed packages are not reported. Versions that come from MSBuild
-//! properties (`$(Foo)`) cannot be resolved offline and are compared as text.
+//! Removed packages are not reported. Names and versions that come from
+//! MSBuild properties (`$(Foo)`) are not resolved but compared as text.
 
 use super::lookalike::Lookalikes;
 use super::Rule;
@@ -46,6 +47,8 @@ struct Package {
     /// One of [`ITEM_KINDS`], in canonical spelling.
     kind: &'static str,
     id: String,
+    /// `id` is not a name but an MSBuild expression that gives the name.
+    expression: bool,
     version: Option<String>,
     /// Conditions of the item and of its `ItemGroup`. The same package may
     /// legitimately appear several times under different conditions.
@@ -73,9 +76,11 @@ impl Change {
 
 fn is_candidate(path: &str) -> bool {
     let p = path.to_ascii_lowercase();
-    [".csproj", ".fsproj", ".vbproj", ".props", ".targets"]
-        .iter()
-        .any(|ext| p.ends_with(*ext))
+    [
+        ".csproj", ".fsproj", ".vbproj", ".proj", ".props", ".targets",
+    ]
+    .iter()
+    .any(|ext| p.ends_with(*ext))
 }
 
 fn item_kind(tag: &str) -> Option<&'static str> {
@@ -113,6 +118,12 @@ fn unescape(text: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Whether MSBuild computes the text: properties, item lists and metadata.
+/// An escaped `%24(Foo)` is not an expression.
+fn is_expression(text: &str) -> bool {
+    ["$(", "@(", "%("].iter().any(|start| text.contains(start))
 }
 
 /// What NuGet gets for a name or a version: decoded, then without the spaces
@@ -179,10 +190,26 @@ fn parse_packages(xml: &str) -> Result<Vec<Package>, roxmltree::Error> {
 
         // MSBuild reads `A;B` as two items with the same metadata. It splits
         // first and decodes then, so `A%3BB` is one name.
-        for id in list_entries(ids).filter_map(value) {
+        let mut cut = false;
+        for entry in list_entries(ids) {
+            let expression = is_expression(entry);
+            // A `;` inside a function (`$(X.Replace(';', '.'))`) cuts it in
+            // two. No package name has these characters, so this is the rest.
+            if cut && !expression && entry.contains(['(', ')', '\'', '"', '`']) {
+                continue;
+            }
+            cut |= expression && entry.matches('(').count() > entry.matches(')').count();
+            let id = match expression {
+                true => entry.to_string(),
+                false => match value(entry) {
+                    Some(name) => name,
+                    None => continue,
+                },
+            };
             let mut item = Package {
                 kind,
                 id,
+                expression,
                 version: version.clone(),
                 condition: format!("{group}|{own}"),
                 line: doc.text_pos_at(node.range().start).row,
@@ -380,7 +407,16 @@ impl NugetPackages {
             );
         } else if let Change::Added(_) = change {
             let ver = describe(pkg.version.as_deref());
-            if allowed || known.contains(&lower) {
+            if pkg.expression && !allowed {
+                say(
+                    Severity::Warning,
+                    "nuget.unresolved-name",
+                    None,
+                    format!(
+                        "the package name `{id}`{ver} could not be determined, because MSBuild computes it: it was not compared with [nuget] block or with popular packages; check it before merging"
+                    ),
+                );
+            } else if allowed || known.contains(&lower) {
                 let (code, why) = if allowed {
                     ("nuget.new-allowed", "approved in [nuget] allow")
                 } else {
@@ -603,6 +639,7 @@ mod tests {
         Package {
             kind: "PackageReference",
             id: id.to_string(),
+            expression: false,
             version: version.map(String::from),
             condition: String::new(),
             line: 1,

@@ -873,6 +873,106 @@ fn an_escaped_version_is_compared_by_what_it_means() {
     assert_eq!(floating.len(), 1, "{report:#}");
 }
 
+// ------------------------------------- *.proj and names by expression
+
+#[test]
+fn packages_in_a_proj_file_are_checked() {
+    let repo = Repo::new(&[
+        ("plumb.toml", BLOCK_POLICY),
+        ("App.csproj", &csproj(&[])),
+        ("build/Tools.proj", &csproj(&[("Known.Lib", "1.0.0")])),
+    ]);
+    repo.branch("feature");
+    repo.write(
+        "build/Tools.proj",
+        &csproj(&[("Known.Lib", "1.0.0"), ("Evil.Pkg", "1.0.0")]),
+    );
+    // What a `.proj` used at the base is known.
+    repo.write("App.csproj", &csproj(&[("Known.Lib", "1.0.0")]));
+    let (code, report) = check_json(&repo);
+    let want = [
+        ("nuget.blocked", "error", "build/Tools.proj"),
+        ("nuget.new-known", "info", "App.csproj"),
+    ];
+    assert_eq!(codes(&report), want, "{report:#}");
+    assert_eq!(code, 1);
+}
+
+#[test]
+fn a_name_from_an_expression_is_not_called_a_new_package() {
+    let names = [
+        "$(Prefix).Pkg",
+        "@(MyPackages)",
+        "$(Name.Replace('_', '.'))",
+        "$([MSBuild]::Unescape('Evil%2EPkg'))",
+    ];
+    for name in names {
+        let repo = Repo::new(&[
+            ("App.csproj", &csproj(&[])),
+            ("Other.csproj", &csproj(&[(name, "1.0.0")])),
+        ]);
+        repo.branch("feature");
+        let (_, report) = check_json(&repo);
+        assert_eq!(codes(&report), [], "{name}, unchanged");
+        // Used elsewhere, but it can mean another package here.
+        repo.write("App.csproj", &csproj(&[(name, "1.0.0")]));
+        let (code, report) = check_json(&repo);
+        let want = [("nuget.unresolved-name", "warning", "App.csproj")];
+        assert_eq!(codes(&report), want, "{name}: {report:#}");
+        assert_eq!(report["findings"][0]["subject"], name);
+        let message = report["findings"][0]["message"].as_str().unwrap();
+        assert!(message.contains("could not be determined"), "{message}");
+        assert!(!message.contains("new package"), "{message}");
+        assert_eq!(code, 0);
+    }
+}
+
+#[test]
+fn an_expression_in_a_list_does_not_hide_the_other_names() {
+    let repo = Repo::new(&[("plumb.toml", BLOCK_POLICY), ("App.csproj", &csproj(&[]))]);
+    repo.branch("feature");
+    // The last one is an escaped `$`: a strange name, but not an expression.
+    let list = "$(More);Evil.Pkg;%24(X)";
+    repo.write("App.csproj", &csproj(&[(list, "1.0.0")]));
+    let (_, report) = check_json(&repo);
+    let want = [
+        ("nuget.blocked", "error", "App.csproj"),
+        ("nuget.unresolved-name", "warning", "App.csproj"),
+        ("nuget.new-package", "warning", "App.csproj"),
+    ];
+    assert_eq!(codes(&report), want, "{report:#}");
+}
+
+#[test]
+fn a_semicolon_inside_an_expression_does_not_hide_a_package() {
+    let repo = Repo::new(&[("plumb.toml", BLOCK_POLICY), ("App.csproj", &csproj(&[]))]);
+    repo.branch("feature");
+    repo.write(
+        "App.csproj",
+        &csproj(&[("$(X.Replace(';', '.'))", "1.0.0")]),
+    );
+    let (_, report) = check_json(&repo);
+    let unresolved = ("nuget.unresolved-name", "warning", "App.csproj");
+    assert_eq!(codes(&report), [unresolved], "{report:#}");
+    // The parentheses match only if one ignores the quotes.
+    let list = "$(A.Replace('(', ''));Evil.Pkg;$(B.Replace(')', ''))";
+    repo.write("App.csproj", &csproj(&[(list, "1.0.0")]));
+    let (_, report) = check_json(&repo);
+    let blocked = ("nuget.blocked", "error", "App.csproj");
+    assert_eq!(codes(&report), [blocked, unresolved, unresolved]);
+}
+
+#[test]
+fn an_expression_can_be_allowed_by_the_policy() {
+    let policy = "[nuget]\nallow = [\"$(CompanyPrefix).Core\"]\n";
+    let repo = Repo::new(&[("plumb.toml", policy), ("App.csproj", &csproj(&[]))]);
+    repo.branch("feature");
+    repo.write("App.csproj", &csproj(&[("$(CompanyPrefix).Core", "1.0.0")]));
+    let (_, report) = check_json(&repo);
+    let want = [("nuget.new-allowed", "info", "App.csproj")];
+    assert_eq!(codes(&report), want, "{report:#}");
+}
+
 // ------------------------------------------------ reading from git
 
 #[test]

@@ -116,7 +116,7 @@ signed yet (see the roadmap).
 |---|---|---|
 | `risky-file` | shipped | Changes to agent config (`.claude/`, `.codex/`, `.gemini/`, `.mcp.json`, `.cursor/`, `.windsurf/`) and agent instructions (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`), editor config (`.vscode/tasks.json` and `settings.json`, `.devcontainer/`), CI (GitHub workflows and local actions, GitLab CI, Azure Pipelines, Jenkinsfile), `CODEOWNERS`, package config (`.npmrc`, `.yarnrc.yml`, `.pnpmfile.cjs`, `nuget.config`), MSBuild (`Directory.Build.props/targets/rsp`), `.config/dotnet-tools.json`, `global.json`, `Directory.Packages.props`, git hooks (`.husky/`, `.githooks/`), `.gitmodules`, and `plumb.toml` |
 | `protected-path` | shipped | Changes under paths the policy assigns to a named owner |
-| `nuget-package` | shipped | New or changed NuGet packages in `.csproj`, `.fsproj`, `.vbproj`, `.props`, `.targets`: blocked, non-ASCII and look-alike names, floating versions, downgrades |
+| `nuget-package` | shipped | New or changed NuGet packages in `.csproj`, `.fsproj`, `.vbproj`, `.proj`, `.props`, `.targets`: blocked, non-ASCII and look-alike names, floating versions, downgrades |
 | `nuget-source` | shipped | New package sources in `nuget.config`: not in `allowed_sources`, plain `http://`, local folders, cleartext passwords |
 | `nested-repo` | shipped | Folders that are git repositories of their own (clones, worktrees, submodules): plumb says that it did not check them |
 | `weakened-test` | next | Skipped or removed tests and assertions (C#) |
@@ -154,6 +154,7 @@ is `Evil.Pkg`, and `A%3BB` is one name), and `VersionOverride` wins over
 | package ID contains non-ASCII characters (homoglyphs) | error |
 | new package that looks like a popular one (`Newtonsoft.Jsonn`) | warning |
 | new package that no project in the repository used at the base | warning |
+| new item whose name MSBuild computes (`$(Foo)`, `@(Foo)`), unless this text is in `[nuget] allow` | warning: the name could not be determined |
 | floating version (`1.*`) | warning |
 | version downgrade | warning |
 | new package that is in `[nuget] allow` or already used elsewhere | info |
@@ -165,8 +166,9 @@ Limits you should know about:
   download ranking. Edit it and rebuild.
 - Families of names that differ by one letter (for example `AWSSDK.SQS` and
   `AWSSDK.SNS`) can trigger false look-alike warnings; add them to `allow`.
-- Versions from MSBuild properties (`$(Foo)`) are compared as text, not
-  resolved. Removed packages are not reported.
+- Names and versions from MSBuild properties (`$(Foo)`) are compared as text,
+  not resolved. If only the property changes, nothing is reported.
+- Removed packages are not reported.
 - UTF-8 and UTF-16 files are read; UTF-16 needs a byte order mark, as in
   MSBuild itself.
 - A changed project whose file name is not valid UTF-8 cannot be read. The
