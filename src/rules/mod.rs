@@ -1,4 +1,5 @@
 mod lookalike;
+mod migration_edited;
 mod nested_repo;
 mod nuget;
 mod nuget_source;
@@ -27,6 +28,7 @@ fn all(policy: &Policy) -> Result<Vec<Box<dyn Rule>>> {
         Box::new(nuget::NugetPackages::new(&policy.nuget)),
         Box::new(nuget_source::NugetSources::new(&policy.nuget)),
         Box::new(nested_repo::NestedRepos),
+        Box::new(migration_edited::MigrationEdited),
     ];
     Ok(rules)
 }

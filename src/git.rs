@@ -65,13 +65,18 @@ impl ChangeSet {
     /// leaves files out, then it is the version in the index. `None` if there
     /// is neither, for example for a symbolic link that leads nowhere.
     pub fn read_new(&self, path: &str) -> Result<Option<String>> {
+        Ok(self.bytes_new(path)?.map(|bytes| decode(&bytes)))
+    }
+
+    /// Like [`Self::read_new`], but exactly what is in the file.
+    pub fn bytes_new(&self, path: &str) -> Result<Option<Vec<u8>>> {
         // The real name was lost when the output of git became text. A file
         // with exactly this name, if there is one, would be a different one.
         if path.contains(char::REPLACEMENT_CHARACTER) {
             bail!("cannot read {path:?}: its name is not valid UTF-8");
         }
         match std::fs::read(self.root.join(path)) {
-            Ok(bytes) => Ok(Some(decode(&bytes))),
+            Ok(bytes) => Ok(Some(bytes)),
             // A name that the file system does not allow is not there either.
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidFilename) => {
                 self.read(self.objects.index(&self.root)?.get(path), path)
@@ -86,6 +91,11 @@ impl ChangeSet {
     /// (bad revision, damaged repository) is an error, so a broken checkout
     /// can never be mistaken for "no policy at the base commit".
     pub fn read_old(&self, path: &str) -> Result<Option<String>> {
+        Ok(self.bytes_old(path)?.map(|bytes| decode(&bytes)))
+    }
+
+    /// Like [`Self::read_old`], but exactly what is in the file.
+    pub fn bytes_old(&self, path: &str) -> Result<Option<Vec<u8>>> {
         self.read(self.objects.base().get(path), path)
     }
 
@@ -94,7 +104,7 @@ impl ChangeSet {
         self.objects.base().keys().map(String::as_str)
     }
 
-    fn read(&self, entry: Option<&Entry>, path: &str) -> Result<Option<String>> {
+    fn read(&self, entry: Option<&Entry>, path: &str) -> Result<Option<Vec<u8>>> {
         match entry {
             None => Ok(None),
             Some(Entry::Conflict) => {
@@ -106,7 +116,7 @@ impl ChangeSet {
                     .read(&self.root, id)
                     .with_context(|| format!("cannot read {path:?} from git"))
                     .map_err(|e| explain_partial_clone(&self.root, e))?;
-                Ok(Some(decode(&bytes)))
+                Ok(Some(bytes))
             }
         }
     }
@@ -114,7 +124,7 @@ impl ChangeSet {
 
 /// Text of a file: UTF-16 if it starts with that byte order mark, otherwise
 /// UTF-8. Invalid sequences are replaced, so this is for text files only.
-fn decode(bytes: &[u8]) -> String {
+pub fn decode(bytes: &[u8]) -> String {
     let (rest, big_endian) = match bytes {
         [0xFF, 0xFE, rest @ ..] => (rest, false),
         [0xFE, 0xFF, rest @ ..] => (rest, true),

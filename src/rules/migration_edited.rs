@@ -1,0 +1,562 @@
+//! Rule `migration-edited`: database migrations that exist at the base commit
+//! and are changed or deleted instead of being followed by a new one.
+//!
+//! A migration tool keeps a record in each database of what has run there,
+//! and does not run it again. An edit then reaches new databases only.
+//! plumb cannot know where a migration has run; it only says that the
+//! migration is already in the base branch.
+//!
+//! A migration is recognized by what the tool itself goes by, never by a
+//! folder name alone:
+//!
+//! | tool    | recognized by                                     | goes by   |
+//! |---------|---------------------------------------------------|-----------|
+//! | EF Core | `<14 digits>_*.cs` with `[Migration("...")]` in it | attribute |
+//! |         | or in the `.Designer.cs` next to it               |           |
+
+use super::Rule;
+use crate::finding::{Finding, Severity};
+use crate::git::{decode, ChangeSet, Status};
+use anyhow::Result;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+const RULE: &str = "migration-edited";
+
+/// The end of the name of the file that EF Core generates for a migration.
+const DESIGNER: &str = ".Designer.cs";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Tool {
+    EfCore,
+}
+
+impl Tool {
+    /// What an edit means for a database that already has the migration.
+    fn effect(self) -> &'static str {
+        match self {
+            Tool::EfCore => {
+                "EF Core goes by the ID, so a database that already has it will not get this change"
+            }
+        }
+    }
+}
+
+/// One migration at the base commit, or a new one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Migration {
+    tool: Tool,
+    /// What the tool goes by, as written.
+    id: String,
+    /// The folder with the migrations, with a `/` at the end.
+    folder: String,
+    main: String,
+    /// The generated file next to `main` (EF Core).
+    designer: Option<String>,
+}
+
+/// Gives the text of a file at one side of the comparison.
+type Read<'a> = &'a dyn Fn(&str) -> Result<Option<String>>;
+
+fn identify(path: &str, read: Read) -> Result<Option<Migration>> {
+    ef_core(path, read)
+}
+
+/// Splits a path into the folder, with a `/` at the end, and the file name.
+fn split(path: &str) -> (&str, &str) {
+    path.split_at(path.rfind('/').map_or(0, |slash| slash + 1))
+}
+
+fn ef_core(path: &str, read: Read) -> Result<Option<Migration>> {
+    let (folder, name) = split(path);
+    let stem = name
+        .strip_suffix(DESIGNER)
+        .or_else(|| name.strip_suffix(".cs"));
+    let Some(stem) = stem.filter(|s| has_timestamp(s)) else {
+        return Ok(None);
+    };
+    let main = format!("{folder}{stem}.cs");
+    let designer = format!("{folder}{stem}{DESIGNER}");
+    let (main_text, designer_text) = (read(&main)?, read(&designer)?);
+    let texts = [&designer_text, &main_text];
+    let Some(id) = texts.into_iter().flatten().find_map(|text| ef_id(text)) else {
+        return Ok(None);
+    };
+    let designer = designer_text.map(|_| designer);
+    let (main, designer) = match (main_text, designer) {
+        (None, Some(designer)) => (designer, None),
+        (_, designer) => (main, designer),
+    };
+    Ok(Some(Migration {
+        tool: Tool::EfCore,
+        id,
+        folder: folder.to_string(),
+        main,
+        designer,
+    }))
+}
+
+/// `20240131120000_Name`, the form of every name that EF Core generates.
+fn has_timestamp(stem: &str) -> bool {
+    let bytes = stem.as_bytes();
+    bytes.len() > 15 && bytes[..14].iter().all(u8::is_ascii_digit) && bytes[14] == b'_'
+}
+
+/// The ID in a line like `[Migration("20240131120000_Name")]`, also together
+/// with other attributes. A number without quotes is FluentMigrator.
+fn ef_id(text: &str) -> Option<String> {
+    const NAME: &str = "Migration";
+    let attributes = text.lines().map(str::trim_start);
+    attributes.filter(|l| l.starts_with('[')).find_map(|line| {
+        line.match_indices(NAME).find_map(|(at, _)| {
+            let is_word = |c: char| c.is_alphanumeric() || c == '_';
+            if line[..at].ends_with(is_word) {
+                return None;
+            }
+            let rest = &line[at + NAME.len()..];
+            let rest = rest.strip_prefix("Attribute").unwrap_or(rest);
+            let rest = rest.trim_start().strip_prefix('(')?;
+            let rest = rest.trim_start().strip_prefix('"')?;
+            Some(rest.split_once('"')?.0.to_string())
+        })
+    })
+}
+
+/// What happened to one file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+    Same,
+    Whitespace,
+    Edited,
+    Gone,
+}
+
+/// Whether two versions differ only in whitespace, line endings or encoding.
+fn only_whitespace(old: &[u8], new: &[u8]) -> bool {
+    let (old_text, new_text) = (decode(old), decode(new));
+    let lossy = |text: &str| text.contains(char::REPLACEMENT_CHARACTER);
+    if lossy(&old_text) || lossy(&new_text) {
+        // An old code page: different letters can look the same as text.
+        let solid = |bytes: &[u8]| -> Vec<u8> {
+            let all = bytes.iter().copied();
+            all.filter(|b| !b.is_ascii_whitespace()).collect()
+        };
+        return solid(old) == solid(new);
+    }
+    let solid = |text: &str| -> String {
+        let text = text.trim_start_matches('\u{feff}');
+        text.chars().filter(|c| !c.is_whitespace()).collect()
+    };
+    solid(&old_text) == solid(&new_text)
+}
+
+/// The content with `\n` as the line ending.
+fn unix(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    for (i, byte) in bytes.iter().enumerate() {
+        if *byte != b'\r' || bytes.get(i + 1) != Some(&b'\n') {
+            out.push(*byte);
+        }
+    }
+    out
+}
+
+/// Paths of files by their extension and content.
+type Contents = HashMap<(String, Vec<u8>), Vec<String>>;
+
+/// The changed files by what happened to their paths, and what is needed to
+/// find a deleted migration at another place.
+struct Changed<'a> {
+    changes: &'a ChangeSet,
+    /// Changed or deleted at a path that exists at the base.
+    touched: BTreeSet<&'a str>,
+    deleted: BTreeSet<&'a str>,
+    /// A file can be in both sets: `git rm --cached` leaves it on disk.
+    added: BTreeSet<&'a str>,
+    /// Migrations among the added files, in the order of their paths.
+    arrived: Vec<Migration>,
+    /// The added files; each is used once.
+    contents: Option<Contents>,
+}
+
+impl<'a> Changed<'a> {
+    fn new(changes: &'a ChangeSet) -> Self {
+        let paths = |wanted: fn(Status) -> bool| {
+            let files = changes.files.iter().filter(|f| !f.repository);
+            let files = files.filter(|f| wanted(f.status));
+            files.map(|f| f.path.as_str()).collect::<BTreeSet<_>>()
+        };
+        Changed {
+            changes,
+            touched: paths(|s| s != Status::Added),
+            deleted: paths(|s| s == Status::Deleted),
+            added: paths(|s| s == Status::Added),
+            arrived: Vec::new(),
+            contents: None,
+        }
+    }
+
+    fn is_gone(&self, path: &str) -> bool {
+        self.deleted.contains(path) && !self.added.contains(path)
+    }
+
+    fn bytes_new(&self, path: &str) -> Result<Option<Vec<u8>>> {
+        // A file that is deleted on disk can still be in the index.
+        if self.is_gone(path) {
+            return Ok(None);
+        }
+        self.changes.bytes_new(path)
+    }
+
+    fn read_new(&self, path: &str) -> Result<Option<String>> {
+        Ok(self.bytes_new(path)?.map(|bytes| decode(&bytes)))
+    }
+
+    /// Looks for migrations among the added files.
+    fn find_arrived(&mut self) -> Result<()> {
+        let mut found: Vec<Migration> = Vec::new();
+        for path in self.added.iter().filter(|p| !self.deleted.contains(*p)) {
+            if let Some(migration) = identify(path, &|p| self.read_new(p))? {
+                if !found.contains(&migration) {
+                    found.push(migration);
+                }
+            }
+        }
+        self.arrived = found;
+        Ok(())
+    }
+
+    /// An added file with the content of `old`, a file that is gone.
+    fn same_content(&mut self, old: &str) -> Result<Option<String>> {
+        let extension = |path: &str| split(path).1.rsplit('.').next().map(str::to_lowercase);
+        let wanted = extension(old).unwrap_or_default();
+        if self.contents.is_none() {
+            let mut all = Contents::new();
+            // The last one is taken first, so this is the order of the paths.
+            for path in self.added.iter().rev() {
+                let kind = extension(path).unwrap_or_default();
+                if let Some(bytes) = self.bytes_new(path)? {
+                    let same = all.entry((kind, unix(&bytes))).or_default();
+                    same.push(path.to_string());
+                }
+            }
+            self.contents = Some(all);
+        }
+        let Some(bytes) = self.changes.bytes_old(old)? else {
+            return Ok(None);
+        };
+        let all = self.contents.as_mut().expect("set above");
+        let same = all.get_mut(&(wanted, unix(&bytes)));
+        Ok(same.and_then(Vec::pop))
+    }
+
+    /// Where the file `old` of a migration is now. `home` is its place in a
+    /// migration with the same ID that has arrived.
+    fn locate(&mut self, old: &str, home: Option<&String>) -> Result<Option<String>> {
+        if !self.is_gone(old) {
+            return Ok(Some(old.to_string()));
+        }
+        match home {
+            Some(path) => Ok(Some(path.clone())),
+            None => self.same_content(old),
+        }
+    }
+
+    fn compare(&self, old: &str, new: Option<&String>) -> Result<State> {
+        let Some(new) = new else {
+            return Ok(State::Gone);
+        };
+        if old == new && !self.touched.contains(old) {
+            return Ok(State::Same);
+        }
+        let versions = (self.changes.bytes_old(old)?, self.bytes_new(new)?);
+        let (Some(before), Some(after)) = versions else {
+            return Ok(State::Gone);
+        };
+        // For a file that git compares it takes care of `core.autocrlf`; an
+        // added one can have other line endings on disk just because of that.
+        let same =
+            before == after || self.added.contains(new.as_str()) && unix(&before) == unix(&after);
+        Ok(match same {
+            true => State::Same,
+            false if only_whitespace(&before, &after) => State::Whitespace,
+            false => State::Edited,
+        })
+    }
+}
+
+/// What to say about one migration.
+enum Verdict {
+    Silent,
+    /// Collected, because several of them are one finding.
+    Deleted,
+    Finding(Finding),
+}
+
+fn finding(
+    code: &'static str,
+    severity: Severity,
+    file: &str,
+    subject: Option<String>,
+    message: String,
+) -> Finding {
+    Finding::new(
+        RULE,
+        code,
+        severity,
+        file.to_string(),
+        None,
+        subject,
+        message,
+    )
+}
+
+pub struct MigrationEdited;
+
+impl MigrationEdited {
+    fn judge(&self, migration: &Migration, changed: &mut Changed) -> Result<Verdict> {
+        let Migration { tool, id, main, .. } = migration;
+        let same_id = |m: &&Migration| m.tool == *tool && m.id.eq_ignore_ascii_case(id);
+        let home = changed.arrived.iter().find(same_id).cloned();
+        let designer = migration.designer.as_ref();
+        // Only one of the two files may have arrived; then it is the main one.
+        let (home_designer, home_main): (Vec<String>, Vec<String>) = home
+            .into_iter()
+            .flat_map(|h| h.designer.into_iter().chain([h.main]))
+            .partition(|path| path.ends_with(DESIGNER));
+
+        let new_main = changed.locate(main, home_main.first())?;
+        let main_state = changed.compare(main, new_main.as_ref())?;
+        let (new_designer, designer_state) = match designer {
+            None => (None, State::Same),
+            Some(old) => {
+                let new = changed.locate(old, home_designer.first())?;
+                let state = changed.compare(old, new.as_ref())?;
+                (new, state)
+            }
+        };
+        if main_state == State::Gone {
+            return Ok(Verdict::Deleted);
+        }
+
+        let moved = [(Some(main), &new_main), (designer, &new_designer)]
+            .into_iter()
+            .find_map(|(old, new)| new.as_ref().filter(|new| old.is_some_and(|o| o != *new)));
+        let place = moved.map(|p| format!(" (now `{p}`)")).unwrap_or_default();
+        let start = format!("migration `{id}`{place} is already in the base branch");
+
+        let mut new_id = None;
+        for path in [&new_designer, &new_main].into_iter().flatten() {
+            if new_id.is_none() {
+                new_id = changed.read_new(path)?.and_then(|text| ef_id(&text));
+            }
+        }
+        if !new_id
+            .as_ref()
+            .is_some_and(|new| new.eq_ignore_ascii_case(id))
+        {
+            let (what, effect) = match &new_id {
+                Some(new) => (
+                    format!("its ID was changed to `{new}`"),
+                    "EF Core goes by the ID, so it will run this migration again where it has already run",
+                ),
+                None => (
+                    "it has lost its ID, the attribute `[Migration(\"...\")]`".to_string(),
+                    "EF Core will not find this migration any more",
+                ),
+            };
+            return Ok(Verdict::Finding(finding(
+                "migration-edited.id",
+                Severity::Error,
+                main,
+                new_id,
+                format!("{start}, but {what}: {effect}. Restore the ID"),
+            )));
+        }
+
+        let result = match (main_state, designer_state) {
+            (State::Edited, _) => finding(
+                "migration-edited",
+                Severity::Error,
+                main,
+                None,
+                format!(
+                    "{start}, but was edited: {}. Create a new migration instead",
+                    tool.effect()
+                ),
+            ),
+            (_, State::Edited | State::Gone) => {
+                let what = match designer_state {
+                    State::Gone => "deleted",
+                    _ => "edited",
+                };
+                finding(
+                    "migration-edited.designer",
+                    Severity::Warning,
+                    designer.unwrap_or(main),
+                    None,
+                    format!("{start}, but its generated file `*{DESIGNER}` was {what}: it is not meant to be changed by hand"),
+                )
+            }
+            (State::Whitespace, _) | (_, State::Whitespace) => finding(
+                "migration-edited.whitespace",
+                Severity::Warning,
+                match main_state {
+                    State::Whitespace => main,
+                    _ => designer.unwrap_or(main),
+                },
+                None,
+                format!("{start}; only whitespace, line endings or the encoding were changed"),
+            ),
+            _ => match moved {
+                None => return Ok(Verdict::Silent),
+                Some(new) => finding(
+                    "migration-edited.renamed",
+                    Severity::Info,
+                    main,
+                    Some(new.clone()),
+                    format!(
+                        "migration `{id}` was moved to `{new}`: EF Core goes by the ID, and that is the same"
+                    ),
+                ),
+            },
+        };
+        Ok(Verdict::Finding(result))
+    }
+
+    /// One finding for all migrations that are gone from one folder.
+    fn deleted(folder: &str, gone: &[&Migration], new: usize) -> Finding {
+        if let [only] = gone {
+            return finding(
+                "migration-edited.deleted",
+                Severity::Error,
+                &only.main,
+                None,
+                format!(
+                    "migration `{}` is already in the base branch, but was deleted: a database that already has it stays as it is, and a new one will differ. Restore it and undo its effect in a new migration",
+                    only.id
+                ),
+            );
+        }
+        let mut ids: Vec<&str> = gone.iter().map(|m| m.id.as_str()).collect();
+        ids.sort_unstable();
+        let added = match new {
+            1 => "1 new migration was added".to_string(),
+            n => format!("{n} new migrations were added"),
+        };
+        finding(
+            "migration-edited.deleted-many",
+            Severity::Error,
+            if folder.is_empty() { "./" } else { folder },
+            None,
+            format!(
+                "{} migrations that are already in the base branch were deleted here, from `{}` to `{}`, and {added}. If old migrations are being merged on purpose, a database that already has them must not run the new one again: plan that before merging",
+                ids.len(),
+                ids[0],
+                ids[ids.len() - 1],
+            ),
+        )
+    }
+}
+
+impl Rule for MigrationEdited {
+    fn check(&self, changes: &ChangeSet) -> Result<Vec<Finding>> {
+        let mut changed = Changed::new(changes);
+        let mut at_base: BTreeMap<String, Migration> = BTreeMap::new();
+        for path in &changed.touched {
+            if let Some(migration) = identify(path, &|p| changes.read_old(p))? {
+                at_base.insert(migration.main.clone(), migration);
+            }
+        }
+        if at_base.is_empty() {
+            return Ok(Vec::new());
+        }
+        changed.find_arrived()?;
+
+        let mut out = Vec::new();
+        let mut deleted: BTreeMap<&str, Vec<&Migration>> = BTreeMap::new();
+        for migration in at_base.values() {
+            match self.judge(migration, &mut changed)? {
+                Verdict::Silent => {}
+                Verdict::Finding(finding) => out.push(finding),
+                Verdict::Deleted => deleted
+                    .entry(&migration.folder)
+                    .or_default()
+                    .push(migration),
+            }
+        }
+        for (folder, gone) in deleted {
+            let is_new = |m: &&Migration| {
+                let same = |old: &Migration| old.id.eq_ignore_ascii_case(&m.id);
+                m.folder == folder && !at_base.values().any(same)
+            };
+            let new = changed.arrived.iter().filter(is_new).count();
+            out.push(Self::deleted(folder, &gone, new));
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_ef_id() {
+        let id = |text: &str| ef_id(text);
+        let want = Some("20240101120000_Init".to_string());
+        for line in [
+            "    [Migration(\"20240101120000_Init\")]",
+            "[DbContext(typeof(C)), Migration( \"20240101120000_Init\" )]",
+            "[MigrationAttribute(\"20240101120000_Init\")]",
+            "[EF.Migration (\"20240101120000_Init\")] // text",
+        ] {
+            assert_eq!(
+                id(&format!("using X;\r\n{line}\r\nclass Y")),
+                want,
+                "{line}"
+            );
+        }
+        for line in [
+            "// [Migration(\"20240101120000_Init\")]",
+            "[Migration(20240101120000)]",
+            "[MyMigration(\"x\")]",
+            "[Migration(\"cut off",
+            "[Migration]",
+            "x = Migration(\"y\");",
+            "",
+        ] {
+            assert_eq!(id(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn recognizes_generated_names() {
+        assert!(has_timestamp("20240101120000_Init"));
+        for name in [
+            "20240101120000_",
+            "2024010112000_Init",
+            "x",
+            "20240101120000Init",
+        ] {
+            assert!(!has_timestamp(name), "{name}");
+        }
+        // The 15th byte is inside a character.
+        assert!(!has_timestamp("2024010112000\u{e9}\u{e9}\u{e9}"));
+    }
+
+    #[test]
+    fn tells_whitespace_from_other_changes() {
+        for (old, new) in [
+            (&b"a b"[..], &b"a  b\r\n"[..]),
+            (b"a", b"\xEF\xBB\xBFa"),
+            (b"ab", b"\xFF\xFEa\0b\0"),
+            // Windows-1251, not valid UTF-8.
+            (b"\xE0 \xE1", b"\xE0\t\xE1"),
+        ] {
+            assert!(only_whitespace(old, new), "{old:?} {new:?}");
+        }
+        for (old, new) in [(&b"a b"[..], &b"a c"[..]), (b"\xE0", b"\xE1"), (b"", b"a")] {
+            assert!(!only_whitespace(old, new), "{old:?} {new:?}");
+        }
+    }
+}
