@@ -15,6 +15,7 @@ use super::Rule;
 use crate::finding::{Finding, Severity};
 use crate::git::{self, ChangeSet, IgnoreRule};
 use anyhow::Result;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 const RULE: &str = "risky-file";
@@ -256,15 +257,23 @@ fn risky_ignored(root: &Path, entry: &str) -> Vec<(String, &'static Pattern)> {
     found
 }
 
-/// Whether the change added this ignore rule. Only a `.gitignore` in the
-/// repository can prove that; personal ignore files have no history.
-fn is_new_rule(changes: &ChangeSet, rule: &IgnoreRule) -> Result<bool> {
-    let source = Path::new(&rule.source);
-    if source.has_root() || source.file_name() != Some(".gitignore".as_ref()) {
-        return Ok(false);
+/// The base version of every `.gitignore` that `rules` come from, each read
+/// once. Only these can prove that a rule is new; personal ignore files have
+/// no history.
+fn base_ignore_files<'a>(
+    changes: &ChangeSet,
+    rules: impl Iterator<Item = &'a IgnoreRule>,
+) -> Result<BTreeMap<&'a str, String>> {
+    let mut texts = BTreeMap::new();
+    for rule in rules {
+        let source = Path::new(&rule.source);
+        let in_repo = !source.has_root() && source.file_name() == Some(".gitignore".as_ref());
+        if in_repo && !texts.contains_key(rule.source.as_str()) {
+            let text = changes.read_old(&rule.source)?.unwrap_or_default();
+            texts.insert(rule.source.as_str(), text);
+        }
     }
-    let before = changes.read_old(&rule.source)?.unwrap_or_default();
-    Ok(!before.lines().any(|l| l.trim_end() == rule.pattern))
+    Ok(texts)
 }
 
 /// Findings for risky files that git ignores.
@@ -276,13 +285,14 @@ fn check_ignored(changes: &ChangeSet) -> Result<Vec<Finding>> {
         .collect();
     let paths: Vec<&str> = found.iter().map(|(path, _)| path.as_str()).collect();
     let rules = git::ignore_rules(&changes.root, &paths)?;
+    let base = base_ignore_files(changes, rules.values())?;
 
     let mut out = Vec::new();
     for (path, p) in &found {
-        let new_rule = match rules.get(path) {
-            Some(rule) if is_new_rule(changes, rule)? => Some(rule),
-            _ => None,
-        };
+        let new_rule = rules.get(path).filter(|rule| {
+            base.get(rule.source.as_str())
+                .is_some_and(|text| !text.lines().any(|l| l.trim_end() == rule.pattern))
+        });
         let (code, severity, message) = match new_rule {
             Some(rule) => (
                 "risky-file.newly-ignored",
