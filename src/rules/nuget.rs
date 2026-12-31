@@ -90,13 +90,44 @@ fn child_text(node: &roxmltree::Node<'_, '_>, name: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
+/// Decodes `%XX` as MSBuild does: once, and only before two hexadecimal
+/// digits, which are the number of one character.
+fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('%') {
+        out.push_str(before);
+        let digits = after
+            .get(..2)
+            .filter(|d| d.bytes().all(|b| b.is_ascii_hexdigit()));
+        match digits.and_then(|d| u8::from_str_radix(d, 16).ok()) {
+            Some(number) => {
+                out.push(char::from(number));
+                rest = &after[2..];
+            }
+            None => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// What NuGet gets for a name or a version: decoded, then without the spaces
+/// around it. `None` if nothing is left.
+fn value(text: &str) -> Option<String> {
+    let text = unescape(text);
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
 /// Metadata of an item, written as an attribute or as a child element.
 fn metadata(node: &roxmltree::Node<'_, '_>, name: &str) -> Option<String> {
     node.attribute(name)
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(String::from)
-        .or_else(|| child_text(node, name))
+        .and_then(value)
+        .or_else(|| value(&child_text(node, name)?))
 }
 
 /// Entries of an MSBuild list (`A; B;`), trimmed, without empty ones.
@@ -146,11 +177,12 @@ fn parse_packages(xml: &str) -> Result<Vec<Package>, roxmltree::Error> {
             .and_then(|p| p.attribute("Condition").map(|c| c.trim().to_string()))
             .unwrap_or_default();
 
-        // MSBuild reads `A;B` as two items with the same metadata.
-        for id in list_entries(ids) {
+        // MSBuild reads `A;B` as two items with the same metadata. It splits
+        // first and decodes then, so `A%3BB` is one name.
+        for id in list_entries(ids).filter_map(value) {
             let mut item = Package {
                 kind,
-                id: id.to_string(),
+                id,
                 version: version.clone(),
                 condition: format!("{group}|{own}"),
                 line: doc.text_pos_at(node.range().start).row,
@@ -546,6 +578,25 @@ mod tests {
 
     fn parse(xml: &str) -> Vec<Package> {
         parse_packages(xml).unwrap()
+    }
+
+    #[test]
+    fn unescapes_like_msbuild() {
+        for (text, want) in [
+            ("%45vil%2EPkg", "Evil.Pkg"),
+            ("%4a%4A", "JJ"),
+            ("%2545", "%45"),
+            ("%E9%c3", "\u{e9}\u{c3}"),
+            ("100%", "100%"),
+            ("%4", "%4"),
+            ("%%41%G1%+1", "%A%G1%+1"),
+            ("%\u{e9}%\u{20ac}", "%\u{e9}%\u{20ac}"),
+            ("", ""),
+        ] {
+            assert_eq!(unescape(text), want, "{text}");
+        }
+        assert_eq!(value(" %20A.B%A0 ").as_deref(), Some("A.B"));
+        assert_eq!(value("%20"), None);
     }
 
     fn pkg(id: &str, version: Option<&str>) -> Package {

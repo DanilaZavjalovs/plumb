@@ -175,6 +175,12 @@ fn has(report: &Value, rule: &str, severity: &str, file: &str, message_part: &st
         .any(|(r, s, f, m)| r == rule && s == severity && f == file && m.contains(message_part))
 }
 
+/// The findings with one code, with all their fields.
+fn with_code<'a>(report: &'a Value, code: &str) -> Vec<&'a Value> {
+    let all = report["findings"].as_array().expect("findings array");
+    all.iter().filter(|f| f["code"] == code).collect()
+}
+
 const PRICING_POLICY: &str = r#"[[protected]]
 path = "src/Pricing/**"
 owner = "Head of Pricing"
@@ -790,6 +796,82 @@ fn works_from_a_subdirectory() {
 }
 
 // ----------------------------------------------------------- nuget-source
+
+// ------------------------------------------------- MSBuild escapes
+
+#[test]
+fn an_escaped_package_name_does_not_pass_the_block_list() {
+    let names = [
+        "%45vil.Pkg",
+        "Evil%2EPkg",
+        "Evil%2epkg",
+        "%45%76%69%6C%2E%50%6B%67",
+        "%20Evil.Pkg%20",
+        "Dapper;%45vil.Pkg",
+    ];
+    for name in names {
+        let repo = Repo::new(&[
+            ("plumb.toml", BLOCK_POLICY),
+            ("App.csproj", &csproj(&[("Dapper", "2.1.0")])),
+        ]);
+        repo.branch("feature");
+        repo.write("App.csproj", &csproj(&[(name, "2.1.0")]));
+        let (code, report) = check_json(&repo);
+        let blocked = with_code(&report, "nuget.blocked");
+        assert_eq!(blocked.len(), 1, "{name}: {report:#}");
+        assert_eq!(blocked[0]["severity"], "error");
+        assert_eq!(code, 1, "{name}");
+    }
+}
+
+#[test]
+fn escapes_are_read_as_msbuild_reads_them() {
+    // The name in the project, and the only package it means.
+    let names = [
+        // An escaped semicolon is part of the name, not a separator.
+        ("Good.Pkg%3BEvil.Pkg", "Good.Pkg;Evil.Pkg"),
+        // Decoded once, not twice.
+        ("%2545vil.Pkg", "%45vil.Pkg"),
+        // Not two hexadecimal digits: stays as it is.
+        ("Evil%.Pkg%4", "Evil%.Pkg%4"),
+        ("Evil%2GPkg", "Evil%2GPkg"),
+    ];
+    for (written, meant) in names {
+        let repo = Repo::new(&[("plumb.toml", BLOCK_POLICY), ("App.csproj", &csproj(&[]))]);
+        repo.branch("feature");
+        repo.write("App.csproj", &csproj(&[(written, "1.0.0")]));
+        let (code, report) = check_json(&repo);
+        let all = report["findings"].as_array().unwrap();
+        assert_eq!(all.len(), 1, "{written}: {report:#}");
+        assert_eq!(all[0]["code"], "nuget.new-package", "{written}");
+        assert_eq!(all[0]["subject"], meant, "{written}");
+        assert_eq!(code, 0, "{written}");
+    }
+}
+
+#[test]
+fn an_escape_can_be_a_letter_outside_ascii() {
+    let repo = Repo::new(&[("App.csproj", &csproj(&[]))]);
+    repo.branch("feature");
+    repo.write("App.csproj", &csproj(&[("Caf%E9", "1.0.0")]));
+    let (_, report) = check_json(&repo);
+    let found = with_code(&report, "nuget.non-ascii");
+    assert_eq!(found.len(), 1, "{report:#}");
+    assert_eq!(found[0]["subject"], "Caf\u{e9}");
+}
+
+#[test]
+fn an_escaped_version_is_compared_by_what_it_means() {
+    let repo = Repo::new(&[("App.csproj", &csproj(&[("Dapper", "2.1.0")]))]);
+    repo.branch("feature");
+    repo.write("App.csproj", &csproj(&[("Dapper", "2%2E1%2E0")]));
+    let (_, report) = check_json(&repo);
+    assert_eq!(codes(&report), [], "the same version");
+    repo.write("App.csproj", &csproj(&[("Dapper", "2.%2A")]));
+    let (_, report) = check_json(&repo);
+    let floating = with_code(&report, "nuget.floating");
+    assert_eq!(floating.len(), 1, "{report:#}");
+}
 
 // ------------------------------------------------ reading from git
 

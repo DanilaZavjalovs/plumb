@@ -141,7 +141,9 @@ and other ignored files are not reported. Your index is never modified.
 Compares package items (`PackageReference`, `PackageVersion`,
 `GlobalPackageReference`, `PackageDownload`) in every changed project or
 MSBuild file with the same file at the merge-base commit. Lists
-(`Include="A;B"`) are split, and `VersionOverride` wins over `Version`.
+(`Include="A;B"`) are split, escapes are decoded as MSBuild does (`%45vil.Pkg`
+is `Evil.Pkg`, and `A%3BB` is one name), and `VersionOverride` wins over
+`Version`.
 
 | Situation | Severity |
 |---|---|
