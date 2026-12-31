@@ -572,6 +572,10 @@ impl MigrationEdited {
                 new_id = changed.read_new(path)?.and_then(|text| ef_id(&text));
             }
         }
+        if let (None, Some(path)) = (&new_id, &new_main) {
+            // The generated file may be a new one, next to the renamed file.
+            new_id = ef_core(path, &|p| changed.read_new(p))?.map(|m| m.id);
+        }
         let same_id = new_id
             .as_ref()
             .is_some_and(|new| new.eq_ignore_ascii_case(id));

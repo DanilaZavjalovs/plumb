@@ -1449,6 +1449,19 @@ fn a_changed_or_lost_ef_id_is_an_error() {
 }
 
 #[test]
+fn an_ef_migration_renamed_together_with_its_id_is_one_error() {
+    let repo = ef_repo(&[INIT]);
+    let new = "20250101120000_Init";
+    repo.remove(&format!("{EF}/{INIT}.Designer.cs"));
+    move_file(&repo, &format!("{EF}/{INIT}.cs"), &format!("{EF}/{new}.cs"));
+    repo.write(&format!("{EF}/{new}.Designer.cs"), &ef_designer(new));
+    let (_, report) = check_json(&repo);
+    let finding = only(&report, "migration-edited.id", "error");
+    assert_eq!(finding["subject"], new);
+    assert!(message(finding).contains("changed to"), "{report:#}");
+}
+
+#[test]
 fn a_renamed_ef_file_with_the_same_id_is_info() {
     for (folder, name) in [
         (EF, "20240101120000_First"),
