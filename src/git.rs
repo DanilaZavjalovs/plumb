@@ -36,11 +36,11 @@ pub struct ChangeSet {
 }
 
 impl ChangeSet {
-    /// Current (working tree) content of a file, or `None` if it cannot be read.
-    /// Invalid UTF-8 is replaced, so this is meant for text files only.
+    /// Current (working tree) content of a text file (see [`decode`]), or
+    /// `None` if it cannot be read.
     pub fn read_new(&self, path: &str) -> Option<String> {
         let bytes = std::fs::read(self.root.join(path)).ok()?;
-        Some(String::from_utf8_lossy(&bytes).into_owned())
+        Some(decode(&bytes))
     }
 
     /// Content of a file at the merge-base commit; `None` if it did not exist there.
@@ -49,7 +49,34 @@ impl ChangeSet {
     }
 }
 
+/// Text of a file: UTF-16 if it starts with that byte order mark, otherwise
+/// UTF-8. Invalid sequences are replaced, so this is for text files only.
+fn decode(bytes: &[u8]) -> String {
+    let (rest, big_endian) = match bytes {
+        [0xFF, 0xFE, rest @ ..] => (rest, false),
+        [0xFE, 0xFF, rest @ ..] => (rest, true),
+        _ => return String::from_utf8_lossy(bytes).into_owned(),
+    };
+    let (pairs, cut_off) = rest.as_chunks::<2>();
+    let units = pairs.iter().map(|pair| match big_endian {
+        true => u16::from_be_bytes(*pair),
+        false => u16::from_le_bytes(*pair),
+    });
+    let mut text: String = char::decode_utf16(units)
+        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect();
+    if !cut_off.is_empty() {
+        text.push(char::REPLACEMENT_CHARACTER);
+    }
+    text
+}
+
 fn run_git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
+    let out = run_git_raw(dir, args)?;
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
+fn run_git_raw(dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>> {
     let mut cmd = Command::new("git");
     cmd.args(["-c", "core.quotePath=false"]);
     if let Some(d) = dir {
@@ -67,13 +94,15 @@ fn run_git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
             String::from_utf8_lossy(&out.stderr).trim()
         );
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok(out.stdout)
 }
 
-/// Content of a file that is known to exist at `rev`. Fails if it does not.
+/// Content of a text file (see [`decode`]) that is known to exist at `rev`.
+/// Fails if it does not.
 pub fn blob(root: &Path, rev: &str, path: &str) -> Result<String> {
     let spec = format!("{rev}:{path}");
-    run_git(Some(root), &["cat-file", "blob", spec.as_str()])
+    let bytes = run_git_raw(Some(root), &["cat-file", "blob", spec.as_str()])?;
+    Ok(decode(&bytes))
 }
 
 /// Contents of `path` at commit `rev`, or `None` if it does not exist there.
@@ -228,6 +257,20 @@ fn parse_name_status_z(output: &str) -> Vec<ChangedFile> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decodes_utf8_and_utf16() {
+        assert_eq!(decode("a\u{20ac}".as_bytes()), "a\u{20ac}");
+        assert_eq!(decode(b""), "");
+        assert_eq!(decode(b"\xFF\xFEa\0\xAC\x20"), "a\u{20ac}");
+        assert_eq!(decode(b"\xFE\xFF\0a\x20\xAC"), "a\u{20ac}");
+        // A character outside the basic plane takes two units.
+        assert_eq!(decode(b"\xFF\xFE\x3D\xD8\x00\xDE"), "\u{1F600}");
+        // Damage stays visible: half a pair, half a unit, invalid UTF-8.
+        assert_eq!(decode(b"\xFF\xFE\x3D\xD8a\0"), "\u{fffd}a");
+        assert_eq!(decode(b"\xFF\xFEa\0b"), "a\u{fffd}");
+        assert_eq!(decode(b"a\xFF"), "a\u{fffd}");
+    }
 
     #[test]
     fn parses_name_status_z() {

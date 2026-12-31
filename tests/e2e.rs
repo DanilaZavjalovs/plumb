@@ -76,11 +76,15 @@ impl Repo {
     }
 
     fn write(&self, rel: &str, text: &str) {
+        self.write_bytes(rel, text.as_bytes());
+    }
+
+    fn write_bytes(&self, rel: &str, bytes: &[u8]) {
         let p = self.path().join(rel);
         if let Some(parent) = p.parent() {
             fs::create_dir_all(parent).expect("create dirs");
         }
-        fs::write(p, text).expect("write file");
+        fs::write(p, bytes).expect("write file");
     }
 
     fn remove(&self, rel: &str) {
@@ -564,6 +568,86 @@ fn a_blocked_package_inside_an_include_list_is_found() {
     assert_eq!(run.code, 1);
     // One finding for each of the three packages, none for the empty entry.
     assert_eq!(findings(&report).len(), 3, "{report:#}");
+}
+
+/// UTF-16 with a byte order mark, as some Windows tools save files.
+fn utf16(text: &str, big_endian: bool) -> Vec<u8> {
+    let to_bytes = if big_endian {
+        u16::to_be_bytes
+    } else {
+        u16::to_le_bytes
+    };
+    std::iter::once(0xFEFF)
+        .chain(text.encode_utf16())
+        .flat_map(to_bytes)
+        .collect()
+}
+
+#[test]
+fn utf16_projects_are_checked() {
+    for big_endian in [false, true] {
+        let repo = Repo::new(&[("plumb.toml", BLOCK_POLICY)]);
+        repo.write_bytes(
+            "App.csproj",
+            &utf16(&csproj(&[("Dapper", "2.1.0")]), big_endian),
+        );
+        repo.commit("project in UTF-16");
+        repo.branch("feature");
+        repo.write_bytes(
+            "App.csproj",
+            &utf16(
+                &csproj(&[("Dapper", "2.1.0"), ("Evil.Pkg", "1.0.0")]),
+                big_endian,
+            ),
+        );
+        let run = repo.plumb(&["check", "--base", "main", "--format", "json"]);
+        let report = run.json();
+        assert_eq!(run.code, 1, "{report:#}");
+        assert!(
+            has(
+                &report,
+                "nuget-package",
+                "error",
+                "App.csproj",
+                "`Evil.Pkg` is blocked"
+            ),
+            "{report:#}"
+        );
+        // The version from git is decoded too: `Dapper` is not new.
+        assert_eq!(findings(&report).len(), 1, "{report:#}");
+    }
+}
+
+#[test]
+fn a_utf16_nuget_config_is_checked() {
+    let config = |extra: &str| {
+        format!(
+            "<configuration><packageSources><add key=\"nuget.org\" value=\"https://api.nuget.org/v3/index.json\" />{extra}</packageSources></configuration>"
+        )
+    };
+    for big_endian in [false, true] {
+        let repo = Repo::new(&[("src/a.cs", "class A {}")]);
+        repo.write_bytes("nuget.config", &utf16(&config(""), big_endian));
+        repo.commit("config in UTF-16");
+        repo.branch("feature");
+        let evil = "<add key=\"evil\" value=\"http://evil.example/index.json\" />";
+        repo.write_bytes("nuget.config", &utf16(&config(evil), big_endian));
+        let report = repo
+            .plumb(&["check", "--base", "main", "--format", "json"])
+            .json();
+        assert!(
+            has(
+                &report,
+                "nuget-source",
+                "error",
+                "nuget.config",
+                "http://evil.example/index.json"
+            ),
+            "{report:#}"
+        );
+        // Plus `risky-file`; nuget.org is known from the base.
+        assert_eq!(findings(&report).len(), 2, "{report:#}");
+    }
 }
 
 #[test]
