@@ -94,6 +94,19 @@ mod tests {
         assert!(f[0].message.contains("Head of Pricing"));
     }
 
+    /// Documented in the README; policies rely on it.
+    #[test]
+    fn a_single_star_also_covers_nested_directories() {
+        let policy: Policy =
+            toml::from_str("[[protected]]\npath = \"src/*.cs\"\nowner = \"Me\"\n").unwrap();
+        let rule = ProtectedPaths::new(&policy).unwrap();
+        let f = rule
+            .check(&changes(&["src/a.cs", "src/x/y/b.cs", "src/a.md", "a.cs"]))
+            .unwrap();
+        let files: Vec<_> = f.iter().map(|f| f.file.as_str()).collect();
+        assert_eq!(files, ["src/a.cs", "src/x/y/b.cs"]);
+    }
+
     #[test]
     fn empty_policy_flags_nothing() {
         let rule = ProtectedPaths::new(&Policy::default()).unwrap();

@@ -13,17 +13,19 @@ Done: CLI skeleton, git change collection (including untracked files),
 from the merge-base, evidence report, and the feedback loop for tuning
 (`check --record`, `label`, `stats`).
 
-**Verified so far:** the code builds and passes all unit and end-to-end tests
-on Linux and Windows. macOS has not been tried yet; the first CI run will tell.
+**Verified so far:** CI builds the code and passes all unit and end-to-end
+tests on Linux, macOS and Windows.
 
 ## Phase 0: make it trustworthy (1-2 weeks)
 
-- Build and `cargo test` green on Linux, macOS and Windows. CI for this repo is
-  written (`.github/workflows/ci.yml`), waiting for a first run.
+- ~~Build and `cargo test` green on Linux, macOS and Windows; CI for this
+  repo~~ done (`.github/workflows/ci.yml`).
 - ~~End-to-end tests on temporary git repos~~ done (`tests/e2e.rs`).
 - ~~Detect the default branch automatically~~ done (`origin/HEAD`, `main`,
   `master`).
 - ~~`git::show` no longer treats every git failure as "file absent"~~ done.
+- ~~Changes that git does not show~~ done: ignored risky files,
+  `assume-unchanged`, `skip-worktree`, sparse checkouts.
 - Optional exit-code mapping for agent hooks.
 - Release binaries.
 - **Exit criterion:** one week on a real repository; every false positive logged.
@@ -31,8 +33,8 @@ on Linux and Windows. macOS has not been tried yet; the first CI run will tell.
 ## Phase 1: NuGet supply chain (2-3 weeks)
 
 - ~~`nuget-package`~~ first version written: new and changed
-  `PackageReference`, `PackageVersion`, `GlobalPackageReference` against the
-  merge-base, with look-alike and non-ASCII detection, floating versions,
+  `PackageReference`, `PackageVersion`, `GlobalPackageReference`,
+  `PackageDownload` against the merge-base, with look-alike and non-ASCII detection, floating versions,
   downgrades, and `[nuget] allow` / `block` in the policy.
 - ~~`nuget-source`~~ first version written: new sources, `http://`, local
   folders, `allowed_sources`, cleartext passwords. Still missing:

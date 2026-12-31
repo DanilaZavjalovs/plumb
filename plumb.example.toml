@@ -5,6 +5,7 @@
 # flagged as a risky file whenever it changes.
 
 # Changes under these paths need sign-off from the named owner.
+# `path` is a glob in which `*` also matches `/`: `src/*` covers nested folders.
 # severity: "info" | "warning" (default) | "error"
 
 [[protected]]

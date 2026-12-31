@@ -67,6 +67,10 @@ reason = "Rating engine: changes affect customer premiums"
 severity = "error"   # info | warning (default) | error
 ```
 
+- `path` is a glob, matched against the path from the repository root without
+  regard to case. `*` also matches `/`: `src/*` covers `src/a.cs` and
+  `src/deep/er/b.cs`, the same as `src/**`. There is no pattern for "this
+  directory only".
 - The policy is read from the **merge-base commit**, so a change cannot weaken
   the policy it is being checked against.
 - `plumb.toml` is itself flagged as a risky file whenever it changes.
@@ -158,6 +162,10 @@ Limits you should know about:
   `AWSSDK.SNS`) can trigger false look-alike warnings; add them to `allow`.
 - Versions from MSBuild properties (`$(Foo)`) are compared as text, not
   resolved. Removed packages are not reported.
+- `VersionOverride` wins even in a project without central package
+  management, where NuGet would use `Version`.
+- UTF-8 and UTF-16 files are read; UTF-16 needs a byte order mark, as in
+  MSBuild itself.
 - Known vulnerabilities are out of scope: use `dotnet list package --vulnerable`.
 - `Directory.Packages.props` is reported by `risky-file` as info only, because
   this rule gives the per-package detail.
