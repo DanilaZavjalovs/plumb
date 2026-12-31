@@ -904,9 +904,80 @@ fn a_damaged_repository_is_a_tool_error() {
         let run = repo.plumb(&["check", "--base", "main"]);
         // Not "new package": nobody knows what is in `Other.csproj`.
         assert_eq!(run.code, 2, "{damage}: {}", run.stdout);
+        assert!(!run.stderr.contains("partial clone"), "{}", run.stderr);
         assert!(run.stderr.contains(&id), "{damage}: {}", run.stderr);
         assert!(run.stdout.is_empty(), "{damage}: {}", run.stdout);
     }
+}
+
+// ----------------------------------------------------- partial clones
+
+/// A clone of branch `feature` that has only the file versions in its working
+/// tree, as `git clone --filter=blob:none` makes it.
+fn partial_clone(origin: &Repo) -> Repo {
+    origin.git(&["config", "uploadpack.allowFilter", "true"]);
+    let clone = Repo {
+        dir: tempfile::tempdir().expect("temp dir"),
+    };
+    let url = format!("file://{}", origin.path().display()).replace('\\', "/");
+    let filter = "--filter=blob:none";
+    clone.git(&["clone", "-q", filter, "-b", "feature", &url, "."]);
+    clone
+}
+
+/// Objects that git knows about but does not have; asking does not fetch them.
+fn missing_objects(repo: &Repo) -> Vec<String> {
+    let args = ["rev-list", "--objects", "--all", "--missing=print"];
+    let listed = repo.git_input(&args, b"");
+    let missing = listed.lines().filter_map(|l| l.strip_prefix('?'));
+    missing.map(String::from).collect()
+}
+
+#[test]
+fn a_partial_clone_is_not_completed_over_the_network() {
+    let origin = Repo::new(&[("App.csproj", &csproj(&[("Dapper", "2.1.0")]))]);
+    origin.branch("feature");
+    origin.write(
+        "App.csproj",
+        &csproj(&[("Dapper", "2.1.0"), ("Brand.New", "1.0.0")]),
+    );
+    origin.commit("agent work");
+
+    let clone = partial_clone(&origin);
+    let missing = missing_objects(&clone);
+    assert_eq!(missing.len(), 1, "the base version of App.csproj");
+    let run = clone.plumb(&["check", "--base", "origin/main"]);
+    assert_eq!(run.code, 2, "stdout: {}", run.stdout);
+    assert!(run.stdout.is_empty(), "{}", run.stdout);
+    assert!(run.stderr.contains(&missing[0]), "{}", run.stderr);
+    assert!(run.stderr.contains("partial clone"), "{}", run.stderr);
+    assert_eq!(missing_objects(&clone), missing, "nothing was downloaded");
+
+    // The way out that the message names.
+    let way_out = "git fetch --refetch --no-filter";
+    assert!(run.stderr.contains(way_out), "{}", run.stderr);
+    clone.git(&["fetch", "-q", "--refetch", "--no-filter"]);
+    let run = clone.plumb(&["check", "--base", "origin/main", "--format", "json"]);
+    let want = [("nuget.new-package", "warning", "App.csproj")];
+    assert_eq!(codes(&run.json()), want, "{}", run.stderr);
+}
+
+#[test]
+fn a_partial_clone_that_has_what_is_needed_is_checked() {
+    let origin = Repo::new(&[("App.csproj", &csproj(&[("Dapper", "2.1.0")]))]);
+    origin.write("notes.txt", "old");
+    origin.commit("notes");
+    origin.write("notes.txt", "new");
+    origin.commit("more notes");
+    origin.branch("feature");
+    origin.write("New.csproj", &csproj(&[("Dapper", "2.1.0")]));
+    origin.commit("agent work");
+
+    let clone = partial_clone(&origin);
+    assert_eq!(missing_objects(&clone).len(), 1, "the old notes");
+    let run = clone.plumb(&["check", "--base", "origin/main", "--format", "json"]);
+    let want = [("nuget.new-known", "info", "New.csproj")];
+    assert_eq!(codes(&run.json()), want, "{}", run.stderr);
 }
 
 // ---------------------------------------------------- hidden from git

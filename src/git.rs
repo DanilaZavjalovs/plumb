@@ -92,7 +92,8 @@ impl ChangeSet {
                 let bytes = self
                     .objects
                     .read(&self.root, id)
-                    .with_context(|| format!("cannot read {path:?} from git"))?;
+                    .with_context(|| format!("cannot read {path:?} from git"))
+                    .map_err(|e| explain_partial_clone(&self.root, e))?;
                 Ok(Some(decode(&bytes)))
             }
         }
@@ -131,11 +132,32 @@ pub const NO_GIT: &str = "failed to run `git` (is it installed and on PATH?)";
 pub fn git(dir: Option<&Path>, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
     cmd.args(["-c", "core.quotePath=false"]);
+    // In a partial clone git downloads objects when it needs them. plumb must
+    // not use the network, and a missing object must be an error. The first
+    // variable is known to git 2.45.0 and to the fixes 2.39.4, 2.43.4 and
+    // 2.44.1. Older versions still start a download, so the second one allows
+    // no protocol for it: an empty list, written so that it is not empty text.
+    cmd.env("GIT_NO_LAZY_FETCH", "1");
+    cmd.env("GIT_ALLOW_PROTOCOL", ":");
     if let Some(d) = dir {
         cmd.arg("-C").arg(d);
     }
     cmd.args(args);
     cmd
+}
+
+/// Adds to an error about git objects what to do if this is a partial clone.
+fn explain_partial_clone(root: &Path, error: anyhow::Error) -> anyhow::Error {
+    let settings = r"^(extensions\.partialclone|remote\..*\.promisor)$";
+    // `git config` fails if there is no such setting.
+    match run_git(Some(root), &["config", "--get-regexp", settings]) {
+        Err(_) => error,
+        Ok(_) => anyhow::anyhow!(
+            "{error:#}\nhint: this is a partial clone, and plumb does not let git download what is missing. \
+             Get everything with `git fetch --refetch --no-filter` (git 2.36 or newer), \
+             or clone again without `--filter`"
+        ),
+    }
 }
 
 fn succeeded(args: &[&str], out: Output) -> Result<Vec<u8>> {
@@ -413,7 +435,9 @@ pub fn collect_changes(base: &str) -> Result<ChangeSet> {
         let changed = flagged.and_then(|flagged| tracked_changes(r, &merge_base, flagged));
         (changed, result_of(objects))
     });
-    let (mut files, hidden) = changed?;
+    let explain = |e| explain_partial_clone(r, e);
+    let objects = objects.map_err(explain);
+    let (mut files, hidden) = changed.map_err(explain)?;
     files.extend(
         untracked?
             .split('\0')

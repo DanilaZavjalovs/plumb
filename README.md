@@ -226,7 +226,11 @@ heuristic can be tuned or switched off on evidence rather than a hunch.
 
 ## Use in CI
 
-`plumb` needs full history to find the merge-base.
+`plumb` needs full history to find the merge-base, and the files in it: do not
+set `filter` for `actions/checkout`. In a partial clone (`--filter=blob:none`)
+git downloads files when they are needed. plumb switches that off, because it
+does not use the network. If something is missing, the run ends with exit code 2
+and the message says how to get it.
 
 **GitHub Actions**
 
