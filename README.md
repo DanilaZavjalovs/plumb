@@ -110,7 +110,7 @@ signed yet (see the roadmap).
 
 | Rule | Status | What it catches |
 |---|---|---|
-| `risky-file` | shipped | Changes to agent config (`.claude/`, `.mcp.json`, `.cursor/`), editor tasks, CI (GitHub Actions, GitLab CI, Azure Pipelines, Jenkinsfile), package config (`.npmrc`, `.yarnrc.yml`, `.pnpmfile.cjs`, `nuget.config`), MSBuild (`Directory.Build.props/targets`), `.config/dotnet-tools.json`, `global.json`, `Directory.Packages.props`, git hooks, and `plumb.toml` |
+| `risky-file` | shipped | Changes to agent config (`.claude/`, `.codex/`, `.gemini/`, `.mcp.json`, `.cursor/`, `.windsurf/`) and agent instructions (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`), editor config (`.vscode/tasks.json` and `settings.json`, `.devcontainer/`), CI (GitHub workflows and local actions, GitLab CI, Azure Pipelines, Jenkinsfile), `CODEOWNERS`, package config (`.npmrc`, `.yarnrc.yml`, `.pnpmfile.cjs`, `nuget.config`), MSBuild (`Directory.Build.props/targets/rsp`), `.config/dotnet-tools.json`, `global.json`, `Directory.Packages.props`, git hooks (`.husky/`, `.githooks/`), `.gitmodules`, and `plumb.toml` |
 | `protected-path` | shipped | Changes under paths the policy assigns to a named owner |
 | `nuget-package` | shipped | New or changed NuGet packages in `.csproj`, `.fsproj`, `.vbproj`, `.props`, `.targets`: blocked, non-ASCII and look-alike names, floating versions, downgrades |
 | `nuget-source` | shipped | New package sources in `nuget.config`: not in `allowed_sources`, plain `http://`, local folders, cleartext passwords |

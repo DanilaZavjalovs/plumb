@@ -29,6 +29,23 @@ struct Pattern {
 
 /// First match wins, so keep specific patterns before general ones.
 const PATTERNS: &[Pattern] = &[
+    // Instruction files change often, so they stay at warning even inside a
+    // directory such as `.claude/`.
+    Pattern {
+        path: "AGENTS.md",
+        severity: Severity::Warning,
+        why: AGENT_INSTRUCTIONS,
+    },
+    Pattern {
+        path: "CLAUDE.md",
+        severity: Severity::Warning,
+        why: AGENT_INSTRUCTIONS,
+    },
+    Pattern {
+        path: ".github/copilot-instructions.md",
+        severity: Severity::Warning,
+        why: AGENT_INSTRUCTIONS,
+    },
     Pattern {
         path: ".claude/",
         severity: Severity::Error,
@@ -50,14 +67,55 @@ const PATTERNS: &[Pattern] = &[
         why: "editor/agent rules steer what the agent does",
     },
     Pattern {
+        path: ".codex/",
+        severity: Severity::Error,
+        why: "agent settings and hooks can grant permissions or run commands on this machine",
+    },
+    Pattern {
+        path: ".gemini/",
+        severity: Severity::Error,
+        why: "agent settings and hooks can grant permissions or run commands on this machine",
+    },
+    Pattern {
+        path: ".windsurf/hooks.json",
+        severity: Severity::Error,
+        why: "agent hooks run commands on this machine",
+    },
+    Pattern {
+        path: ".windsurf/",
+        severity: Severity::Warning,
+        why: "editor/agent rules steer what the agent does",
+    },
+    Pattern {
         path: ".vscode/tasks.json",
         severity: Severity::Error,
         why: "tasks can run commands automatically when the folder is opened",
     },
     Pattern {
+        path: ".vscode/settings.json",
+        severity: Severity::Warning,
+        why: "workspace settings can change which tools the editor and its agents run",
+    },
+    Pattern {
+        path: ".devcontainer/",
+        severity: Severity::Warning,
+        why: "dev containers run commands when they are opened, some of them on the host",
+    },
+    Pattern {
         path: ".github/workflows/",
         severity: Severity::Error,
         why: "CI workflows run with repository secrets and permissions",
+    },
+    Pattern {
+        path: ".github/actions/",
+        severity: Severity::Error,
+        why: "local actions run inside CI workflows, with their secrets and permissions",
+    },
+    // GitHub reads it from `.github/`, the root or `docs/`.
+    Pattern {
+        path: "codeowners",
+        severity: Severity::Error,
+        why: "decides whose review is required: changes here can remove a reviewer",
     },
     Pattern {
         path: ".gitlab-ci.yml",
@@ -95,6 +153,11 @@ const PATTERNS: &[Pattern] = &[
         why: "MSBuild imports it into every project in the tree; it can run commands on build",
     },
     Pattern {
+        path: "directory.build.rsp",
+        severity: Severity::Error,
+        why: "MSBuild adds its command-line switches to every build in the tree",
+    },
+    Pattern {
         path: ".config/dotnet-tools.json",
         severity: Severity::Error,
         why: "local .NET tools are restored and executed with your permissions",
@@ -115,6 +178,11 @@ const PATTERNS: &[Pattern] = &[
         why: "CI pipelines run with service connections and secrets",
     },
     Pattern {
+        path: "azure-pipelines.yaml",
+        severity: Severity::Error,
+        why: "CI pipelines run with service connections and secrets",
+    },
+    Pattern {
         path: "jenkinsfile",
         severity: Severity::Error,
         why: "CI pipelines run with credentials and agent permissions",
@@ -129,12 +197,30 @@ const PATTERNS: &[Pattern] = &[
         severity: Severity::Warning,
         why: "git hooks run commands on every commit or push",
     },
+    Pattern {
+        path: ".githooks/",
+        severity: Severity::Warning,
+        why: "git hooks run commands on every commit or push",
+    },
+    Pattern {
+        path: ".gitmodules",
+        severity: Severity::Warning,
+        why: "can point a submodule, and the code it brings, to another repository",
+    },
 ];
 
-/// Patterns must be lowercase: matching is case-insensitive
-/// (NuGet.Config / nuget.config / NuGet.config are all valid).
+const AGENT_INSTRUCTIONS: &str = "instructions here steer what coding agents do in this repository";
+
+/// A lower-case pattern matches in any case (NuGet.Config / nuget.config /
+/// NuGet.config are all valid). A pattern with capital letters matches only
+/// as written: `AGENTS.md` steers agents, `docs/agents.md` is a page.
 fn matches(path: &str, pattern: &str) -> bool {
-    let path = path.to_ascii_lowercase();
+    let exact = pattern.contains(|c: char| c.is_ascii_uppercase());
+    let path = if exact {
+        path.to_string()
+    } else {
+        path.to_ascii_lowercase()
+    };
     if pattern.ends_with('/') {
         path.starts_with(pattern) || path.contains(&format!("/{pattern}"))
     } else {
@@ -339,6 +425,50 @@ mod tests {
         assert_eq!(found(".mcp.json"), [".mcp.json"]);
         for silent in [".config/", ".config/foo/", "node_modules/", "a.log"] {
             assert!(found(silent).is_empty(), "{silent}");
+        }
+    }
+
+    #[test]
+    fn covers_agents_ci_editors_and_git() {
+        use Severity::{Error, Warning};
+        let expected = [
+            // Instructions change often: never more than a warning, wherever
+            // they are.
+            ("AGENTS.md", Warning),
+            ("src/api/AGENTS.md", Warning),
+            ("CLAUDE.md", Warning),
+            (".claude/CLAUDE.md", Warning),
+            (".github/copilot-instructions.md", Warning),
+            (".codex/config.toml", Error),
+            (".gemini/settings.json", Error),
+            (".windsurf/hooks.json", Error),
+            (".windsurf/rules/style.md", Warning),
+            (".github/actions/build/action.yml", Error),
+            (".github/CODEOWNERS", Error),
+            ("CODEOWNERS", Error),
+            ("azure-pipelines.yaml", Error),
+            ("Directory.Build.rsp", Error),
+            (".githooks/pre-commit", Warning),
+            (".vscode/settings.json", Warning),
+            (".devcontainer/devcontainer.json", Warning),
+            (".gitmodules", Warning),
+        ];
+        for (path, severity) in expected {
+            let f = RiskyFiles.check(&changes(&[path])).unwrap();
+            assert_eq!(f.len(), 1, "{path}");
+            assert_eq!(f[0].severity, severity, "{path}");
+        }
+        for path in [
+            // A page about agents is not an instruction file.
+            "docs/agents.md",
+            "docs/claude.md",
+            "docs/MY-AGENTS.md",
+            ".vscode/launch.json",
+            ".github/ISSUE_TEMPLATE/bug.md",
+            "src/actions/index.ts",
+        ] {
+            let f = RiskyFiles.check(&changes(&[path])).unwrap();
+            assert!(f.is_empty(), "{path}");
         }
     }
 
