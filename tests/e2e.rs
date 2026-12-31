@@ -1627,6 +1627,211 @@ fn a_renamed_migration_with_converted_line_endings_is_only_renamed() {
     only(&report, "migration-edited.renamed", "info");
 }
 
+const FLYWAY: &str = "app/src/main/resources/db/migration";
+
+/// A repository with these files at the base, on branch `feature`.
+fn sql_repo(files: &[&str]) -> Repo {
+    let texts: Vec<String> = files
+        .iter()
+        .map(|f| format!("-- {f}\nSELECT 1;\n"))
+        .collect();
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .zip(&texts)
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    let repo = Repo::new(&files);
+    repo.branch("feature");
+    repo
+}
+
+#[test]
+fn an_edited_flyway_migration_is_an_error() {
+    for name in ["V1__init.sql", "V2.1__add_prices.sql", "claims/V2_2__x.sql"] {
+        let path = format!("{FLYWAY}/{name}");
+        let repo = sql_repo(&[&path]);
+        repo.write(&path, "SELECT 2;\n");
+        let (code, report) = check_json(&repo);
+        let finding = only(&report, "migration-edited", "error");
+        assert_eq!(finding["file"], path);
+        assert!(message(finding).contains("checksum"), "{report:#}");
+        assert_eq!(code, 1);
+        repo.write(&path, &format!("-- {path}\n  SELECT  1;\n"));
+        let (_, report) = check_json(&repo);
+        let finding = only(&report, "migration-edited.whitespace", "warning");
+        assert!(message(finding).contains("checksum"), "{report:#}");
+        repo.remove(&path);
+        let (_, report) = check_json(&repo);
+        only(&report, "migration-edited.deleted", "error");
+    }
+}
+
+#[test]
+fn what_flyway_runs_again_or_does_not_know_is_silent() {
+    let files = [
+        // Repeatable: runs again after every change.
+        "db/migration/R__views.sql",
+        "db/migration/afterMigrate.sql",
+        "db/migration/V__no_version.sql",
+        "db/migration/Views__x.sql",
+        "db/migration/readme.md",
+        // Not the folder that Flyway uses by default.
+        "scripts/V1__init.sql",
+        "mydb/migration/V1__init.sql",
+    ];
+    let repo = sql_repo(&files);
+    for path in files {
+        repo.write(path, "changed");
+    }
+    repo.write("db/migration/V3__new.sql", "SELECT 3;");
+    let (_, report) = check_json(&repo);
+    assert_eq!(codes(&report), []);
+}
+
+#[test]
+fn a_renamed_flyway_migration_is_one_error() {
+    let old = format!("{FLYWAY}/V1__init.sql");
+    // Another version, another description, repeatable, out of the folder.
+    for new in [
+        format!("{FLYWAY}/V3__init.sql"),
+        format!("{FLYWAY}/V1__first.sql"),
+        format!("{FLYWAY}/R__init.sql"),
+        "old/V1__init.sql".to_string(),
+    ] {
+        let repo = sql_repo(&[&old]);
+        move_file(&repo, &old, &new);
+        let (code, report) = check_json(&repo);
+        let finding = only(&report, "migration-edited.renamed", "error");
+        assert_eq!(finding["file"], old);
+        assert_eq!(finding["subject"], new);
+        assert_eq!(code, 1);
+    }
+}
+
+#[test]
+fn a_flyway_migration_moved_with_its_name_is_info() {
+    // Both have the same content, so only the name tells them apart.
+    let names = ["V1__a.sql", "V2__b.sql"];
+    let repo = Repo::new(&[
+        ("a/db/migration/V1__a.sql", "SELECT 1;"),
+        ("z/db/migration/V2__b.sql", "SELECT 1;"),
+    ]);
+    repo.branch("feature");
+    move_file(
+        &repo,
+        "a/db/migration/V1__a.sql",
+        "n/db/migration/V1__a.sql",
+    );
+    move_file(
+        &repo,
+        "z/db/migration/V2__b.sql",
+        "m/db/migration/V2__b.sql",
+    );
+    let (code, report) = check_json(&repo);
+    let found = with_code(&report, "migration-edited.renamed");
+    assert_eq!(found.len(), 2, "{report:#}");
+    for (finding, name) in found.iter().zip(names) {
+        assert_eq!(finding["severity"], "info", "{report:#}");
+        assert!(finding["subject"].as_str().unwrap().ends_with(name));
+    }
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn the_same_flyway_name_in_two_services_is_not_one_migration() {
+    let repo = sql_repo(&["one/db/migration/V1__init.sql"]);
+    repo.remove("one/db/migration/V1__init.sql");
+    repo.write("two/db/migration/V1__init.sql", "SELECT 'other';");
+    let (_, report) = check_json(&repo);
+    let finding = only(&report, "migration-edited.deleted", "error");
+    assert_eq!(finding["file"], "one/db/migration/V1__init.sql");
+}
+
+#[test]
+fn an_edit_in_an_old_code_page_is_seen() {
+    // Two different Cyrillic letters in Windows-1251.
+    let path = "db/migration/V1__cities.sql";
+    let repo = Repo::new(&[("a.txt", "a")]);
+    repo.write_bytes(path, b"INSERT '\xE0';\n");
+    repo.commit("migration");
+    repo.branch("feature");
+    repo.write_bytes(path, b"INSERT '\xE1';\n");
+    let (_, report) = check_json(&repo);
+    only(&report, "migration-edited", "error");
+}
+
+const PRISMA: &str = "web/prisma/migrations";
+
+fn prisma_repo(names: &[&str]) -> Repo {
+    let lock = format!("{PRISMA}/migration_lock.toml");
+    let mut files = vec![lock];
+    files.extend(names.iter().map(|n| format!("{PRISMA}/{n}/migration.sql")));
+    sql_repo(&files.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+#[test]
+fn a_changed_prisma_migration_is_reported() {
+    let (first, second) = ("20240101120000_init", "20240202120000_prices");
+    let path = format!("{PRISMA}/{first}/migration.sql");
+    let repo = prisma_repo(&[first, second]);
+    repo.write(
+        &format!("{PRISMA}/20250101120000_new/migration.sql"),
+        "SELECT 3;",
+    );
+    repo.write(
+        &format!("{PRISMA}/migration_lock.toml"),
+        "provider = \"sqlite\"",
+    );
+    let (_, report) = check_json(&repo);
+    assert_eq!(codes(&report), [], "a new migration and the lock file");
+
+    repo.write(&path, "SELECT 2;");
+    let (_, report) = check_json(&repo);
+    let finding = only(&report, "migration-edited", "error");
+    assert_eq!(finding["file"], path);
+    assert!(message(finding).contains(first), "{report:#}");
+
+    // Renamed: Prisma goes by the name of the folder.
+    let repo = prisma_repo(&[first, second]);
+    let renamed = format!("{PRISMA}/20240101120000_start/migration.sql");
+    move_file(&repo, &path, &renamed);
+    let (_, report) = check_json(&repo);
+    let finding = only(&report, "migration-edited.renamed", "error");
+    assert_eq!(finding["subject"], renamed);
+
+    // The whole folder moved, with the lock file.
+    let repo = prisma_repo(&[first, second]);
+    fs::create_dir_all(repo.path().join("db")).unwrap();
+    move_file(&repo, PRISMA, "db/migrations");
+    let (_, report) = check_json(&repo);
+    let info = ("migration-edited.renamed", "info");
+    let got: Vec<_> = codes(&report).iter().map(|c| (c.0, c.1)).collect();
+    assert_eq!(got, [info, info], "{report:#}");
+
+    // Merged into one.
+    let repo = prisma_repo(&[first, second]);
+    for name in [first, second] {
+        repo.remove(&format!("{PRISMA}/{name}/migration.sql"));
+    }
+    repo.write(
+        &format!("{PRISMA}/20250101120000_all/migration.sql"),
+        "SELECT 3;",
+    );
+    let (_, report) = check_json(&repo);
+    let finding = only(&report, "migration-edited.deleted-many", "error");
+    assert_eq!(finding["file"], format!("{PRISMA}/"));
+    assert!(message(finding).contains("1 new migration was added"));
+}
+
+#[test]
+fn migration_sql_without_a_prisma_lock_file_is_silent() {
+    let path = "docs/20240101120000_init/migration.sql";
+    let repo = sql_repo(&[path]);
+    repo.write(path, "SELECT 2;");
+    let (_, report) = check_json(&repo);
+    assert_eq!(codes(&report), []);
+}
+
 #[test]
 fn an_edited_migration_with_an_index_flag_is_found() {
     let repo = ef_repo(&[INIT]);

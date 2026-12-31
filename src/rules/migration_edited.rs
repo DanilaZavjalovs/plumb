@@ -13,6 +13,9 @@
 //! |---------|---------------------------------------------------|-----------|
 //! | EF Core | `<14 digits>_*.cs` with `[Migration("...")]` in it | attribute |
 //! |         | or in the `.Designer.cs` next to it               |           |
+//! | Flyway  | `V<version>__*.sql` below `db/migration/`         | file name |
+//! | Prisma  | `*/migration.sql` with `migration_lock.toml` in   | folder    |
+//! |         | the folder above                                  | name      |
 
 use super::Rule;
 use crate::finding::{Finding, Severity};
@@ -28,6 +31,8 @@ const DESIGNER: &str = ".Designer.cs";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Tool {
     EfCore,
+    Flyway,
+    Prisma,
 }
 
 impl Tool {
@@ -37,6 +42,21 @@ impl Tool {
             Tool::EfCore => {
                 "EF Core goes by the ID, so a database that already has it will not get this change"
             }
+            Tool::Flyway => {
+                "Flyway keeps a checksum, so by default `migrate` stops with an error on a database that already has it"
+            }
+            Tool::Prisma => {
+                "Prisma does not run it again on a database that already has it; `migrate deploy` only warns"
+            }
+        }
+    }
+
+    /// Tool and what it goes by, for a migration at another path.
+    fn goes_by(self) -> &'static str {
+        match self {
+            Tool::EfCore => "EF Core goes by the ID",
+            Tool::Flyway => "Flyway goes by the file name",
+            Tool::Prisma => "Prisma goes by the folder name",
         }
     }
 }
@@ -58,7 +78,55 @@ struct Migration {
 type Read<'a> = &'a dyn Fn(&str) -> Result<Option<String>>;
 
 fn identify(path: &str, read: Read) -> Result<Option<Migration>> {
-    ef_core(path, read)
+    if let Some(migration) = ef_core(path, read)? {
+        return Ok(Some(migration));
+    }
+    if let Some(migration) = flyway(path) {
+        return Ok(Some(migration));
+    }
+    prisma(path, read)
+}
+
+/// Repeatable migrations (`R__*.sql`) are meant to be edited: Flyway runs
+/// them again when they change.
+fn flyway(path: &str) -> Option<Migration> {
+    const HOME: &str = "db/migration/";
+    let (folder, name) = split(path);
+    if !folder.starts_with(HOME) && !folder.contains(&format!("/{HOME}")) {
+        return None;
+    }
+    let (version, _) = name
+        .strip_prefix('V')?
+        .strip_suffix(".sql")?
+        .split_once("__")?;
+    let is_version = version.starts_with(|c: char| c.is_ascii_digit())
+        && version
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.' || c == '_');
+    is_version.then(|| Migration {
+        tool: Tool::Flyway,
+        id: name.to_string(),
+        folder: folder.to_string(),
+        main: path.to_string(),
+        designer: None,
+    })
+}
+
+fn prisma(path: &str, read: Read) -> Result<Option<Migration>> {
+    let Some(own_folder) = path.strip_suffix("/migration.sql") else {
+        return Ok(None);
+    };
+    let (folder, name) = split(own_folder);
+    if read(&format!("{folder}migration_lock.toml"))?.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(Migration {
+        tool: Tool::Prisma,
+        id: name.to_string(),
+        folder: folder.to_string(),
+        main: path.to_string(),
+        designer: None,
+    }))
 }
 
 /// Splits a path into the folder, with a `/` at the end, and the file name.
@@ -245,8 +313,16 @@ impl<'a> Changed<'a> {
             return Ok(None);
         };
         let all = self.contents.as_mut().expect("set above");
-        let same = all.get_mut(&(wanted, unix(&bytes)));
-        Ok(same.and_then(Vec::pop))
+        let Some(same) = all.get_mut(&(wanted, unix(&bytes))) else {
+            return Ok(None);
+        };
+        // Of several, the one whose path ends most like the old one.
+        let alike = |path: &str| {
+            let pairs = path.bytes().rev().zip(old.bytes().rev());
+            pairs.take_while(|(a, b)| a == b).count()
+        };
+        let best = (0..same.len()).max_by_key(|i| alike(&same[*i]));
+        Ok(best.map(|i| same.remove(i)))
     }
 
     /// Where the file `old` of a migration is now. `home` is its place in a
@@ -312,10 +388,101 @@ fn finding(
 
 pub struct MigrationEdited;
 
+/// Said about every migration that is still there.
+fn known(id: &str, moved: Option<&String>) -> String {
+    let place = moved.map(|p| format!(" (now `{p}`)")).unwrap_or_default();
+    format!("migration `{id}`{place} is already in the base branch")
+}
+
+fn edited(migration: &Migration, moved: Option<&String>) -> Finding {
+    finding(
+        "migration-edited",
+        Severity::Error,
+        &migration.main,
+        None,
+        format!(
+            "{}, but was edited: {}. Create a new migration instead",
+            known(&migration.id, moved),
+            migration.tool.effect()
+        ),
+    )
+}
+
+fn whitespace(migration: &Migration, file: &str, moved: Option<&String>) -> Finding {
+    // `ChecksumCalculator` in Flyway adds up the lines as they are.
+    let note = match migration.tool {
+        Tool::Flyway => ". Spaces count for the checksum of Flyway, line endings do not",
+        _ => "",
+    };
+    finding(
+        "migration-edited.whitespace",
+        Severity::Warning,
+        file,
+        None,
+        format!(
+            "{}; only whitespace, line endings or the encoding were changed{note}",
+            known(&migration.id, moved)
+        ),
+    )
+}
+
+fn renamed(migration: &Migration, new: &str, severity: Severity, effect: &str) -> Finding {
+    finding(
+        "migration-edited.renamed",
+        severity,
+        &migration.main,
+        Some(new.to_string()),
+        format!(
+            "{}, but was moved to `{new}`: {}, {effect}",
+            known(&migration.id, None),
+            migration.tool.goes_by()
+        ),
+    )
+}
+
 impl MigrationEdited {
     fn judge(&self, migration: &Migration, changed: &mut Changed) -> Result<Verdict> {
-        let Migration { tool, id, main, .. } = migration;
-        let same_id = |m: &&Migration| m.tool == *tool && m.id.eq_ignore_ascii_case(id);
+        match migration.tool {
+            Tool::EfCore => self.judge_ef_core(migration, changed),
+            Tool::Flyway | Tool::Prisma => self.judge_file(migration, changed),
+        }
+    }
+
+    /// For tools with one file per migration that go by its name.
+    fn judge_file(&self, migration: &Migration, changed: &mut Changed) -> Result<Verdict> {
+        let main = &migration.main;
+        // The same name elsewhere can belong to another service, so a file
+        // that is gone is only looked for by its content.
+        let new = changed.locate(main, None)?;
+        let moved = new.as_ref().filter(|new| *new != main);
+        let result = match (changed.compare(main, new.as_ref())?, moved) {
+            (State::Gone, _) => return Ok(Verdict::Deleted),
+            (State::Edited, _) => edited(migration, moved),
+            (State::Whitespace, _) => whitespace(migration, main, moved),
+            (State::Same, None) => return Ok(Verdict::Silent),
+            (State::Same, Some(new)) => {
+                let there = identify(new, &|p| changed.read_new(p))?;
+                let there = there.filter(|m| m.tool == migration.tool);
+                let (severity, effect) = match there {
+                    Some(m) if m.id == migration.id => (Severity::Info, "and that is the same"),
+                    Some(_) => (
+                        Severity::Error,
+                        "so it takes this for another migration. Restore the name",
+                    ),
+                    None => (
+                        Severity::Error,
+                        "and by default does not take this for a migration. Restore the path",
+                    ),
+                };
+                renamed(migration, new, severity, effect)
+            }
+        };
+        Ok(Verdict::Finding(result))
+    }
+
+    fn judge_ef_core(&self, migration: &Migration, changed: &mut Changed) -> Result<Verdict> {
+        let Migration { id, main, .. } = migration;
+        let same_id = |m: &&Migration| m.tool == Tool::EfCore && m.id.eq_ignore_ascii_case(id);
         let home = changed.arrived.iter().find(same_id).cloned();
         let designer = migration.designer.as_ref();
         // Only one of the two files may have arrived; then it is the main one.
@@ -341,8 +508,7 @@ impl MigrationEdited {
         let moved = [(Some(main), &new_main), (designer, &new_designer)]
             .into_iter()
             .find_map(|(old, new)| new.as_ref().filter(|new| old.is_some_and(|o| o != *new)));
-        let place = moved.map(|p| format!(" (now `{p}`)")).unwrap_or_default();
-        let start = format!("migration `{id}`{place} is already in the base branch");
+        let start = known(id, moved);
 
         let mut new_id = None;
         for path in [&new_designer, &new_main].into_iter().flatten() {
@@ -374,16 +540,7 @@ impl MigrationEdited {
         }
 
         let result = match (main_state, designer_state) {
-            (State::Edited, _) => finding(
-                "migration-edited",
-                Severity::Error,
-                main,
-                None,
-                format!(
-                    "{start}, but was edited: {}. Create a new migration instead",
-                    tool.effect()
-                ),
-            ),
+            (State::Edited, _) => edited(migration, moved),
             (_, State::Edited | State::Gone) => {
                 let what = match designer_state {
                     State::Gone => "deleted",
@@ -397,27 +554,11 @@ impl MigrationEdited {
                     format!("{start}, but its generated file `*{DESIGNER}` was {what}: it is not meant to be changed by hand"),
                 )
             }
-            (State::Whitespace, _) | (_, State::Whitespace) => finding(
-                "migration-edited.whitespace",
-                Severity::Warning,
-                match main_state {
-                    State::Whitespace => main,
-                    _ => designer.unwrap_or(main),
-                },
-                None,
-                format!("{start}; only whitespace, line endings or the encoding were changed"),
-            ),
+            (State::Whitespace, _) => whitespace(migration, main, moved),
+            (_, State::Whitespace) => whitespace(migration, designer.unwrap_or(main), moved),
             _ => match moved {
                 None => return Ok(Verdict::Silent),
-                Some(new) => finding(
-                    "migration-edited.renamed",
-                    Severity::Info,
-                    main,
-                    Some(new.clone()),
-                    format!(
-                        "migration `{id}` was moved to `{new}`: EF Core goes by the ID, and that is the same"
-                    ),
-                ),
+                Some(new) => renamed(migration, new, Severity::Info, "and that is the same"),
             },
         };
         Ok(Verdict::Finding(result))
