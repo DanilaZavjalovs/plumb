@@ -30,11 +30,16 @@ use std::collections::{HashMap, HashSet};
 const RULE: &str = "nuget-package";
 
 /// MSBuild item types that name a NuGet package.
-const ITEM_KINDS: [&str; 3] = [
+const ITEM_KINDS: [&str; 4] = [
     "PackageReference",
     "PackageVersion",
     "GlobalPackageReference",
+    PACKAGE_DOWNLOAD,
 ];
+
+/// Only downloads the package. Takes exact versions (`[1.0]`), several of
+/// them separated by `;` or in several items for the same package.
+const PACKAGE_DOWNLOAD: &str = "PackageDownload";
 
 #[derive(Debug, Clone)]
 struct Package {
@@ -99,6 +104,15 @@ fn list_entries(list: &str) -> impl Iterator<Item = &str> {
     list.split(';').map(str::trim).filter(|s| !s.is_empty())
 }
 
+/// The versions of both lists as one list, each once and sorted as text, so
+/// that a different order in the file is not a change.
+fn merge_versions(a: Option<&str>, b: Option<&str>) -> Option<String> {
+    let mut all: Vec<&str> = a.into_iter().chain(b).flat_map(list_entries).collect();
+    all.sort_unstable();
+    all.dedup();
+    (!all.is_empty()).then(|| all.join(";"))
+}
+
 /// Extracts package items from an MSBuild XML file.
 /// Item types are matched case-insensitively, as MSBuild does.
 fn parse_packages(xml: &str) -> Result<Vec<Package>, roxmltree::Error> {
@@ -135,13 +149,22 @@ fn parse_packages(xml: &str) -> Result<Vec<Package>, roxmltree::Error> {
 
         // MSBuild reads `A;B` as two items with the same metadata.
         for id in list_entries(ids) {
-            out.push(Package {
+            let mut item = Package {
                 kind,
                 id: id.to_string(),
                 version: version.clone(),
                 condition: format!("{group}|{own}"),
                 line: doc.text_pos_at(node.range().start).row,
-            });
+            };
+            if kind == PACKAGE_DOWNLOAD {
+                let same = out.iter_mut().find(|p: &&mut Package| key(p) == key(&item));
+                if let Some(same) = same {
+                    same.version = merge_versions(same.version.as_deref(), version.as_deref());
+                    continue;
+                }
+                item.version = merge_versions(None, version.as_deref());
+            }
+            out.push(item);
         }
     }
     Ok(out)
@@ -168,10 +191,13 @@ fn diff_packages(old: &[Package], new: Vec<Package>) -> Vec<Change> {
     changes
 }
 
-/// `1.2.3`, `1.2.3.4`, `1.2.3-beta.1`, `1.2.3+build`. Ranges (`[1.0,2.0)`),
-/// floating versions and MSBuild properties give `None`.
+/// `1.2.3`, `1.2.3.4`, `1.2.3-beta.1`, `1.2.3+build` and the exact form
+/// `[1.2.3]`. Ranges (`[1.0,2.0)`), floating versions and MSBuild properties
+/// give `None`.
 fn parse_version(v: &str) -> Option<([u64; 4], Option<String>)> {
-    let v = v.trim().split('+').next()?;
+    let v = v.trim();
+    let exact = v.strip_prefix('[').and_then(|v| v.strip_suffix(']'));
+    let v = exact.unwrap_or(v).trim().split('+').next()?;
     let (nums, pre) = match v.split_once('-') {
         Some((n, p)) => (n, Some(p.to_ascii_lowercase())),
         None => (v, None),
@@ -223,7 +249,23 @@ fn compare_prerelease(a: &str, b: &str) -> Ordering {
 
 /// Version order as in NuGet: numeric parts first, a release sorts after its
 /// pre-releases, pre-release labels follow SemVer 2.0 and ignore case.
+///
+/// For lists (`[1.0];[2.0]`) the order is only clear when exactly one version
+/// was replaced by another.
 fn compare_versions(a: &str, b: &str) -> Option<Ordering> {
+    fn only_in<'a>(x: &'a str, y: &str) -> Vec<&'a str> {
+        list_entries(x)
+            .filter(|v| !list_entries(y).any(|w| w == *v))
+            .collect()
+    }
+    match (&only_in(a, b)[..], &only_in(b, a)[..]) {
+        ([], []) => Some(Ordering::Equal),
+        ([x], [y]) => compare_single_versions(x, y),
+        _ => None,
+    }
+}
+
+fn compare_single_versions(a: &str, b: &str) -> Option<Ordering> {
     let (an, ap) = parse_version(a)?;
     let (bn, bp) = parse_version(b)?;
     Some(an.cmp(&bn).then_with(|| match (&ap, &bp) {
@@ -611,6 +653,32 @@ mod tests {
     }
 
     #[test]
+    fn parses_package_downloads() {
+        let p = parse(
+            r#"<Project><ItemGroup>
+<PackageDownload Include="A" Version="[1.0]" />
+<PackageDownload Include="B" Version=" [2.0] ;[1.0]; " />
+<PackageDownload Include="b" Version="[3.0];[1.0]" />
+<PackageReference Include="B" Version="1.0" />
+</ItemGroup></Project>"#,
+        );
+        let got: Vec<_> = p
+            .iter()
+            .map(|p| (p.kind, p.id.as_str(), p.version.as_deref().unwrap(), p.line))
+            .collect();
+        // NuGet downloads every listed version, so items that name the same
+        // package are one entry.
+        assert_eq!(
+            got,
+            [
+                ("PackageDownload", "A", "[1.0]", 2),
+                ("PackageDownload", "B", "[1.0];[2.0];[3.0]", 3),
+                ("PackageReference", "B", "1.0", 5),
+            ]
+        );
+    }
+
+    #[test]
     fn rejects_malformed_xml() {
         assert!(parse_packages("<Project><ItemGroup></Project>").is_err());
     }
@@ -692,6 +760,23 @@ mod tests {
         assert_eq!(compare_versions("1.0.0-rc.01", "1.0.0-rc.1"), equal);
         let greater = Some(Ordering::Greater);
         assert_eq!(compare_versions("1.0.0-beta9", "1.0.0-beta10"), greater);
+    }
+
+    #[test]
+    fn compares_exact_ranges_and_version_lists() {
+        use Ordering::*;
+        assert_eq!(compare_versions("[2.0]", "[1.0]"), Some(Greater));
+        assert_eq!(compare_versions("[1.0.0]", "1.0.0"), Some(Equal));
+        // One version of a list was replaced: the order is clear.
+        assert_eq!(
+            compare_versions("[1.0];[3.0]", "[1.0];[2.0]"),
+            Some(Greater)
+        );
+        assert_eq!(compare_versions("[2.0];[1.0]", "[1.0];[4.0]"), Some(Less));
+        // Added, removed or several replaced: it is not.
+        assert_eq!(compare_versions("[1.0]", "[1.0];[2.0]"), None);
+        assert_eq!(compare_versions("[1.0];[2.0]", "[2.0]"), None);
+        assert_eq!(compare_versions("[1.0];[2.0]", "[3.0];[4.0]"), None);
     }
 
     #[test]

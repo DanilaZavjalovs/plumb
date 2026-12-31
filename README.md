@@ -121,8 +121,9 @@ signed yet (see the roadmap).
 ### `nuget-package` in detail
 
 Compares package items (`PackageReference`, `PackageVersion`,
-`GlobalPackageReference`) in every changed project or MSBuild file with the
-same file at the merge-base commit.
+`GlobalPackageReference`, `PackageDownload`) in every changed project or
+MSBuild file with the same file at the merge-base commit. Lists
+(`Include="A;B"`) are split, and `VersionOverride` wins over `Version`.
 
 | Situation | Severity |
 |---|---|

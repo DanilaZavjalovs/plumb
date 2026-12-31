@@ -567,6 +567,45 @@ fn a_blocked_package_inside_an_include_list_is_found() {
 }
 
 #[test]
+fn package_downloads_are_checked() {
+    let project = |items: &str| format!("<Project><ItemGroup>{items}</ItemGroup></Project>");
+    let repo = Repo::new(&[
+        ("plumb.toml", BLOCK_POLICY),
+        (
+            "App.csproj",
+            &project(
+                "<PackageDownload Include=\"Tool.Old\" Version=\"[2.0.0]\" />\
+                 <PackageDownload Include=\"Tool.Same\" Version=\"[1.0.0]\" />\
+                 <PackageDownload Include=\"Tool.Same\" Version=\"[2.0.0]\" />",
+            ),
+        ),
+    ]);
+    repo.branch("feature");
+    repo.write(
+        "App.csproj",
+        &project(
+            "<PackageDownload Include=\"Tool.Old\" Version=\"[1.0.0]\" />\
+             <PackageDownload Include=\"Tool.Same\" Version=\"[1.0.0]\" />\
+             <PackageDownload Include=\"Tool.Same\" Version=\"[2.0.0]\" />\
+             <PackageDownload Include=\"Evil.Pkg\" Version=\"[1.0.0];[2.0.0]\" />",
+        ),
+    );
+    let run = repo.plumb(&["check", "--base", "main", "--format", "json"]);
+    let report = run.json();
+    let found = |severity: &str, message: &str| {
+        has(&report, "nuget-package", severity, "App.csproj", message)
+    };
+    assert_eq!(run.code, 1);
+    assert!(found("error", "`Evil.Pkg` is blocked"), "{report:#}");
+    assert!(
+        found("warning", "downgraded [2.0.0] -> [1.0.0]"),
+        "{report:#}"
+    );
+    // Two items for the same package, both unchanged: nothing to say.
+    assert_eq!(findings(&report).len(), 2, "{report:#}");
+}
+
+#[test]
 fn a_changed_version_override_is_reported() {
     let project = |over: &str| {
         format!(
