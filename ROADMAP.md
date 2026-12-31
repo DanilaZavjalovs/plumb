@@ -45,9 +45,10 @@ tests on Linux, macOS and Windows.
 - Replace the hand-curated popular-package list with one generated from
   nuget.org data (needs network at build time, not at run time). Until then,
   `[nuget] watch` lets a team add its own IDs without rebuilding.
-- Speed: the repo-wide "already used" scan spawns one `git` process per
-  project file. `plumb stats` now reports median and maximum run time, so
-  switch to `git cat-file --batch` only if the numbers say it matters.
+- Speed: all file versions are read through one `git cat-file --batch`
+  process (done). What is left is mostly git itself: `git diff`, and reading
+  objects that are not packed yet. The numbers are under "How we will know it
+  works".
 - Tune the look-alike heuristics on evidence: `plumb stats` splits them into
   `nuget.lookalike-separators`, `-confusable` and `-edit`. If `-edit` shows a
   high noise rate after a week of labeling, restrict or drop it.
@@ -99,7 +100,10 @@ LLM-based review, vulnerability databases, sandboxing, auto-fixing code.
 ## How we will know it works (initial hypotheses, to be tuned)
 
 - Share of findings dismissed as false positives, per rule: under 10%.
-- Median run time on a 1,000-file diff: under 1 second.
+- Median run time on a 1,000-file diff: under 1 second. Measured with a
+  release build on one Windows 11 machine: 0.5 s for 1,000 changed `.cs`
+  files. For 1,000 changed projects, the worst case, 0.7 s in a packed
+  repository, such as a fresh clone, and 1.1 s if no object is packed.
 - Share of agent-authored pull requests with an evidence record: 100% in the pilot.
 - Time in review and escaped defects, tracked before and after the pilot.
 

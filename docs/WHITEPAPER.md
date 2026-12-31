@@ -52,7 +52,7 @@ The gap: deterministic, offline, diff-level checks that an agent can read, a rev
 1. **Deterministic first.** The same input gives the same result. No model in the loop.
 2. **Prove, don’t guess.** Each finding names a rule and gives a reason. Where a rule cannot be sure, it warns instead of failing.
 3. **Offline by default.** Source code never leaves the machine.
-4. **One fast binary.** Cheap enough to run on every agent edit and in CI. (A design target; not yet measured.)
+4. **One fast binary.** Cheap enough to run on every agent edit and in CI. (Measured on one Windows machine: 0.5 seconds for 1,000 changed source files; see ROADMAP.md.)
 5. **Policy from the trusted base.** The policy is read from the merge-base commit, so a change cannot weaken the rules it is checked against.
 6. **Evidence by default.** Every run can leave a record.
 7. **Readable by agents and people.** Plain output for reviewers; JSON and exit codes for agents and pipelines.

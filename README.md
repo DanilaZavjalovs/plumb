@@ -164,6 +164,8 @@ Limits you should know about:
   resolved. Removed packages are not reported.
 - UTF-8 and UTF-16 files are read; UTF-16 needs a byte order mark, as in
   MSBuild itself.
+- A changed project whose file name is not valid UTF-8 cannot be read. The
+  run then ends with exit code 2 instead of passing the file as clean.
 - Known vulnerabilities are out of scope: use `dotnet list package --vulnerable`.
 - `Directory.Packages.props` is reported by `risky-file` as info only, because
   this rule gives the per-package detail.
