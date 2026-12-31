@@ -30,29 +30,37 @@ pub enum Entry {
 /// Every file by its path from the repository root. Submodules are left out.
 pub type Listing = BTreeMap<String, Entry>;
 
-/// Everything here is loaded or started when it is first needed.
+/// The files of the base commit and of the index. The index is listed and
+/// the process is started when they are first needed.
 #[derive(Debug, Default)]
 pub struct Objects {
-    base: OnceCell<Listing>,
+    base: Listing,
     index: OnceCell<Listing>,
     batch: RefCell<Option<Batch>>,
 }
 
 impl Objects {
-    /// The files of commit `rev`. Always call it with the same one.
-    pub fn base(&self, root: &Path, rev: &str) -> Result<&Listing> {
-        load_once(&self.base, || {
-            let out = run_git(Some(root), &["ls-tree", "-r", "-z", rev])?;
-            Ok(parse_tree_z(&out))
+    /// `rev` is the base commit.
+    pub fn new(root: &Path, rev: &str) -> Result<Self> {
+        let out = run_git(Some(root), &["ls-tree", "-r", "-z", rev])?;
+        Ok(Objects {
+            base: parse_tree_z(&out),
+            ..Default::default()
         })
+    }
+
+    /// The files of the base commit.
+    pub fn base(&self) -> &Listing {
+        &self.base
     }
 
     /// The files in the index.
     pub fn index(&self, root: &Path) -> Result<&Listing> {
-        load_once(&self.index, || {
-            let out = run_git(Some(root), &["ls-files", "-s", "-z"])?;
-            Ok(parse_index_z(&out))
-        })
+        if let Some(listing) = self.index.get() {
+            return Ok(listing);
+        }
+        let out = run_git(Some(root), &["ls-files", "-s", "-z"])?;
+        Ok(self.index.get_or_init(|| parse_index_z(&out)))
     }
 
     /// The content of a listed file.
@@ -68,14 +76,6 @@ impl Objects {
         }
         content
     }
-}
-
-fn load_once(cell: &OnceCell<Listing>, load: impl FnOnce() -> Result<Listing>) -> Result<&Listing> {
-    if let Some(listing) = cell.get() {
-        return Ok(listing);
-    }
-    let listing = load()?;
-    Ok(cell.get_or_init(|| listing))
 }
 
 /// Parses `git ls-tree -r -z`: `MODE SPACE TYPE SPACE ID TAB PATH NUL ...`.

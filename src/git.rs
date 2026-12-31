@@ -74,14 +74,12 @@ impl ChangeSet {
     /// (bad revision, damaged repository) is an error, so a broken checkout
     /// can never be mistaken for "no policy at the base commit".
     pub fn read_old(&self, path: &str) -> Result<Option<String>> {
-        let base = self.objects.base(&self.root, &self.merge_base)?;
-        self.read(base.get(path), path)
+        self.read(self.objects.base().get(path), path)
     }
 
     /// Path of every file at the merge-base commit.
-    pub fn files_at_base(&self) -> Result<impl Iterator<Item = &str>> {
-        let base = self.objects.base(&self.root, &self.merge_base)?;
-        Ok(base.keys().map(String::as_str))
+    pub fn files_at_base(&self) -> impl Iterator<Item = &str> {
+        self.objects.base().keys().map(String::as_str)
     }
 
     fn read(&self, entry: Option<&Entry>, path: &str) -> Result<Option<String>> {
@@ -381,24 +379,78 @@ pub fn collect_changes(base: &str) -> Result<ChangeSet> {
     let root = repo_root()?;
     let r = root.as_path();
 
-    let merge_base = run_git(Some(r), &["merge-base", base, "HEAD"])
+    // Starting a process is slow on some systems, so questions that do not
+    // depend on each other are asked at the same time. `git diff` may update
+    // the index; it waits until the others have read it.
+    let (merge_base, head, flagged, untracked, ignored) = std::thread::scope(|scope| {
+        let head = scope.spawn(|| run_git(Some(r), &["rev-parse", "HEAD"]));
+        let flagged = scope.spawn(|| flagged_files(r));
+        let untracked = scope.spawn(|| {
+            // `-z` keeps unusual file names (tabs, newlines) intact.
+            let args = ["ls-files", "-z", "--others", "--exclude-standard"];
+            run_git(Some(r), &args)
+        });
+        let ignored = scope.spawn(|| ignored_files(r));
+        let merge_base = run_git(Some(r), &["merge-base", base, "HEAD"]);
+        (
+            merge_base,
+            result_of(head),
+            result_of(flagged),
+            result_of(untracked),
+            result_of(ignored),
+        )
+    });
+    let merge_base = merge_base
         .with_context(|| {
             format!("cannot find a merge base with `{base}` (does it exist? try --base <ref>)")
         })?
         .trim()
         .to_string();
-    let head = run_git(Some(r), &["rev-parse", "HEAD"])?.trim().to_string();
+    let head = head?.trim().to_string();
 
-    // `-z` keeps unusual file names (tabs, newlines) intact.
-    let diff_args = [
-        "diff",
-        "--name-status",
-        "-z",
-        "--no-renames",
-        merge_base.as_str(),
-    ];
+    let (changed, objects) = std::thread::scope(|scope| {
+        let objects = scope.spawn(|| Objects::new(r, &merge_base));
+        let changed = flagged.and_then(|flagged| tracked_changes(r, &merge_base, flagged));
+        (changed, result_of(objects))
+    });
+    let (mut files, hidden) = changed?;
+    files.extend(
+        untracked?
+            .split('\0')
+            .filter(|p| !p.is_empty())
+            .map(|p| ChangedFile {
+                status: Status::Added,
+                path: p.to_string(),
+            }),
+    );
+
+    Ok(ChangeSet {
+        root,
+        merge_base,
+        head,
+        files,
+        hidden,
+        ignored: ignored?,
+        objects: objects?,
+    })
+}
+
+/// What a thread came to. A panic in it goes on in this thread.
+fn result_of<T>(thread: std::thread::ScopedJoinHandle<'_, T>) -> T {
+    thread
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+/// Changed files that git tracks, and those of them that `git status` does
+/// not show. `flagged` are the files with an index flag that can hide them.
+fn tracked_changes(
+    r: &Path,
+    merge_base: &str,
+    flagged: Vec<(String, &'static str)>,
+) -> Result<(Vec<ChangedFile>, BTreeMap<String, &'static str>)> {
+    let diff_args = ["diff", "--name-status", "-z", "--no-renames", merge_base];
     let mut hidden = BTreeMap::new();
-    let flagged = flagged_files(r)?;
     let diff = if flagged.is_empty() {
         run_git(Some(r), &diff_args)?
     } else {
@@ -418,33 +470,7 @@ pub fn collect_changes(base: &str) -> Result<ChangeSet> {
         }
         run(&diff_args)?
     };
-    let mut files = parse_name_status_z(&diff);
-
-    let untracked = run_git(
-        Some(r),
-        &["ls-files", "-z", "--others", "--exclude-standard"],
-    )?;
-    files.extend(
-        untracked
-            .split('\0')
-            .filter(|p| !p.is_empty())
-            .map(|p| ChangedFile {
-                status: Status::Added,
-                path: p.to_string(),
-            }),
-    );
-
-    let ignored = ignored_files(r)?;
-
-    Ok(ChangeSet {
-        root,
-        merge_base,
-        head,
-        files,
-        hidden,
-        ignored,
-        objects: Objects::default(),
-    })
+    Ok((parse_name_status_z(&diff), hidden))
 }
 
 /// Parses `git diff --name-status -z --no-renames`: `STATUS NUL PATH NUL ...`.

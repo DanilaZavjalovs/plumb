@@ -437,7 +437,7 @@ fn packages_at_base(
     let mut add = |packages: &[Package]| {
         known.extend(packages.iter().map(|p| p.id.to_lowercase()));
     };
-    for path in changes.files_at_base()?.filter(|p| is_candidate(p)) {
+    for path in changes.files_at_base().filter(|p| is_candidate(p)) {
         match parsed.get(path) {
             Some(packages) => add(packages),
             None => {
