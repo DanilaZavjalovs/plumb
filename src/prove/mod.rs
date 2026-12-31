@@ -219,13 +219,16 @@ fn compare(changes: &ChangeSet, settings: &Settings) -> Result<Report> {
     let nothing = |code, message: &str| {
         let message = message.to_string();
         let reason = Reason { code, message };
-        Ok(Report::new(settings, Verdict::NothingToProve, reason))
+        Ok(Report {
+            nested_repositories: nested.clone(),
+            ..Report::new(settings, Verdict::NothingToProve, reason)
+        })
     };
     if tests.iter().all(|f| f.status == Status::Deleted) {
         return nothing("no-changed-tests", "no test was added or changed");
     }
     if tests.len() == files().count() {
-        let text = "nothing was changed outside of the tests";
+        let text = "no file was changed outside of the tests";
         return nothing("no-changes-outside-tests", text);
     }
 

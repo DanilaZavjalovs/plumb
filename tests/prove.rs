@@ -564,6 +564,23 @@ fn without_changed_tests_or_code_there_is_nothing_to_prove() {
     assert_eq!(nothing(&repo), "no-changed-tests");
 }
 
+#[test]
+fn a_nested_repository_is_named_because_it_is_left_out() {
+    let repo = shop();
+    repo.git(&["init", "-q", "lib"]);
+    repo.git(&["-C", "lib", "commit", "-q", "--allow-empty", "-m", "x"]);
+    add_tests(&repo, &[GOOD_TEST]);
+    let lib = serde_json::json!(["lib/"]);
+    let got = report(&repo);
+    assert_eq!(got["verdict"], "nothing-to-prove", "{got:#}");
+    assert_eq!(got["nested_repositories"], lib, "{got:#}");
+    fix(&repo);
+    let got = report(&repo);
+    assert_eq!(got["verdict"], "proven", "{got:#}");
+    assert_eq!(got["nested_repositories"], lib, "{got:#}");
+    assert!(prove(&repo, &[]).stdout.contains("note: lib/"));
+}
+
 // ------------------------------------------------------- what is compared
 
 #[test]
