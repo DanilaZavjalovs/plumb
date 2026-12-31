@@ -118,6 +118,7 @@ signed yet (see the roadmap).
 | `protected-path` | shipped | Changes under paths the policy assigns to a named owner |
 | `nuget-package` | shipped | New or changed NuGet packages in `.csproj`, `.fsproj`, `.vbproj`, `.props`, `.targets`: blocked, non-ASCII and look-alike names, floating versions, downgrades |
 | `nuget-source` | shipped | New package sources in `nuget.config`: not in `allowed_sources`, plain `http://`, local folders, cleartext passwords |
+| `nested-repo` | shipped | Folders that are git repositories of their own (clones, worktrees, submodules): plumb says that it did not check them |
 | `weakened-test` | next | Skipped or removed tests and assertions (C#) |
 | `money-type`, `time-handling`, `rounding` | planned | Domain invariants in configured paths |
 | `personal-data` | planned | Personal data in test fixtures |
@@ -132,6 +133,8 @@ Some changes never appear in `git status` or in a review. plumb looks for them:
 | a `risky-file` is ignored by an older or a personal rule | info: it may have been there for months, and plumb cannot tell |
 | a file is marked `assume-unchanged` or `skip-worktree` and differs from what git has | every rule checks it like any other change, and the message names the mark |
 | a sparse checkout leaves a changed file out of the working tree | the version in the index is checked |
+| a new folder is a git repository of its own, or a submodule has changed, even with `ignore = all` in `.gitmodules` | warning: what is in it was not checked |
+| an ignored folder is a git repository of its own | info: what is in it was not checked |
 
 An ignored directory such as `node_modules/`, `bin/` or `obj/` is not searched,
 and other ignored files are not reported. Your index is never modified.

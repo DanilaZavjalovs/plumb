@@ -25,7 +25,8 @@ tests on Linux, macOS and Windows.
   `master`).
 - ~~`git::show` no longer treats every git failure as "file absent"~~ done.
 - ~~Changes that git does not show~~ done: ignored risky files,
-  `assume-unchanged`, `skip-worktree`, sparse checkouts.
+  `assume-unchanged`, `skip-worktree`, sparse checkouts. Nested repositories
+  and changed submodules are reported as not checked (`nested-repo`).
 - Optional exit-code mapping for agent hooks.
 - Release binaries.
 - **Exit criterion:** one week on a real repository; every false positive logged.

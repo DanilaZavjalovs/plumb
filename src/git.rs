@@ -27,6 +27,18 @@ pub struct ChangedFile {
     pub status: Status,
     /// Path relative to the repository root, with `/` separators.
     pub path: String,
+    /// Not a file but a folder that is a git repository of its own: a
+    /// submodule or a clone. git does not say what changed in it. Its path
+    /// ends with `/` only while it is untracked, see [`Self::folder`].
+    pub repository: bool,
+}
+
+impl ChangedFile {
+    /// The path of a nested repository, always with a `/` at the end.
+    pub fn folder(&self) -> Option<String> {
+        self.repository
+            .then(|| format!("{}/", self.path.trim_end_matches('/')))
+    }
 }
 
 #[derive(Debug, Default)]
@@ -445,6 +457,8 @@ pub fn collect_changes(base: &str) -> Result<ChangeSet> {
             .map(|p| ChangedFile {
                 status: Status::Added,
                 path: p.to_string(),
+                // git names a folder only if it does not look inside.
+                repository: p.ends_with('/'),
             }),
     );
 
@@ -473,7 +487,16 @@ fn tracked_changes(
     merge_base: &str,
     flagged: Vec<(String, &'static str)>,
 ) -> Result<(Vec<ChangedFile>, BTreeMap<String, &'static str>)> {
-    let diff_args = ["diff", "--name-status", "-z", "--no-renames", merge_base];
+    // Without `--ignore-submodules=none` the settings in `.gitmodules` decide
+    // whether a changed submodule is shown.
+    let options = [
+        "diff",
+        "--raw",
+        "-z",
+        "--no-renames",
+        "--ignore-submodules=none",
+    ];
+    let diff_args = [&options[..], &[merge_base]].concat();
     let mut hidden = BTreeMap::new();
     let diff = if flagged.is_empty() {
         run_git(Some(r), &diff_args)?
@@ -485,31 +508,36 @@ fn tracked_changes(
         };
         // Without a commit git compares with the index: what differs here
         // and has a flag is what `git status` keeps quiet about.
-        let unstaged = run(&["diff", "--name-status", "-z", "--no-renames"])?;
+        let unstaged = run(&options)?;
         let flags: BTreeMap<String, &'static str> = flagged.into_iter().collect();
-        for file in parse_name_status_z(&unstaged) {
+        for file in parse_raw_z(&unstaged) {
             if let Some(flag) = flags.get(&file.path) {
                 hidden.insert(file.path, *flag);
             }
         }
         run(&diff_args)?
     };
-    Ok((parse_name_status_z(&diff), hidden))
+    Ok((parse_raw_z(&diff), hidden))
 }
 
-/// Parses `git diff --name-status -z --no-renames`: `STATUS NUL PATH NUL ...`.
-fn parse_name_status_z(output: &str) -> Vec<ChangedFile> {
+/// Mode of a submodule or another nested repository.
+const REPOSITORY: &str = "160000";
+
+/// Parses `git diff --raw -z --no-renames`:
+/// `:OLD_MODE NEW_MODE OLD_ID NEW_ID STATUS NUL PATH NUL ...`.
+fn parse_raw_z(output: &str) -> Vec<ChangedFile> {
     let mut parts = output.split('\0');
     let mut files = Vec::new();
-    while let Some(code) = parts.next() {
-        if code.is_empty() {
+    while let Some(info) = parts.next() {
+        if info.is_empty() {
             continue;
         }
         // The empty string after the final NUL is not a path.
         let Some(path) = parts.next().filter(|p| !p.is_empty()) else {
             break;
         };
-        let status = match code.chars().next() {
+        let fields: Vec<&str> = info.split(' ').collect();
+        let status = match fields.last().and_then(|code| code.chars().next()) {
             Some('A') => Status::Added,
             Some('D') => Status::Deleted,
             _ => Status::Modified,
@@ -517,6 +545,7 @@ fn parse_name_status_z(output: &str) -> Vec<ChangedFile> {
         files.push(ChangedFile {
             status,
             path: path.to_string(),
+            repository: fields.get(1) == Some(&REPOSITORY),
         });
     }
     files
@@ -541,9 +570,18 @@ mod tests {
     }
 
     #[test]
-    fn parses_name_status_z() {
-        let files = parse_name_status_z("A\0src/new.ts\0M\0package.json\0D\0old file.ts\0");
-        assert_eq!(files.len(), 3);
+    fn parses_raw_z() {
+        let files = parse_raw_z(
+            ":000000 100644 0000000 1111111 A\0src/new.ts\0\
+             :100644 100755 1111111 0000000 M\0package.json\0\
+             :100644 000000 1111111 0000000 D\0old file.ts\0\
+             :000000 160000 0000000 1111111 A\0sub\0\
+             :100644 160000 1111111 2222222 T\0was a file\0\
+             :160000 000000 1111111 0000000 D\0old sub\0",
+        );
+        let folders: Vec<_> = files.iter().filter_map(|f| f.folder()).collect();
+        assert_eq!(folders, ["sub/", "was a file/"]);
+        assert_eq!(files.len(), 6);
         assert_eq!(files[0].status, Status::Added);
         assert_eq!(files[1].path, "package.json");
         assert_eq!(files[1].status, Status::Modified);
@@ -553,9 +591,9 @@ mod tests {
 
     #[test]
     fn parses_empty_and_truncated_output() {
-        assert!(parse_name_status_z("").is_empty());
+        assert!(parse_raw_z("").is_empty());
         // A status without a path (truncated output) is dropped, not guessed.
-        assert!(parse_name_status_z("M\0").is_empty());
+        assert!(parse_raw_z(":100644 100644 1111111 0000000 M\0").is_empty());
     }
 
     #[test]
@@ -597,7 +635,7 @@ mod tests {
 
     #[test]
     fn treats_type_changes_as_modified() {
-        let files = parse_name_status_z("T\0link\0");
+        let files = parse_raw_z(":100644 120000 1111111 2222222 T\0link\0");
         assert_eq!(files[0].status, Status::Modified);
     }
 }

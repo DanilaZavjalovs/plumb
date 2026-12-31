@@ -29,7 +29,9 @@ impl Rule for ProtectedPaths {
         let mut out = Vec::new();
         for file in &changes.files {
             for (matcher, p) in &self.entries {
-                if matcher.is_match(&file.path) {
+                // `libs/sub` and `libs/sub/**` both cover a submodule there.
+                let folder = file.folder();
+                if matcher.is_match(&file.path) || folder.is_some_and(|f| matcher.is_match(f)) {
                     let reason = p
                         .reason
                         .as_deref()
@@ -69,6 +71,7 @@ mod tests {
                 .map(|p| ChangedFile {
                     status: Status::Modified,
                     path: p.to_string(),
+                    repository: false,
                 })
                 .collect(),
             ..Default::default()

@@ -1,4 +1,5 @@
 mod lookalike;
+mod nested_repo;
 mod nuget;
 mod nuget_source;
 mod protected_paths;
@@ -25,6 +26,7 @@ fn all(policy: &Policy) -> Result<Vec<Box<dyn Rule>>> {
         Box::new(protected_paths::ProtectedPaths::new(policy)?),
         Box::new(nuget::NugetPackages::new(&policy.nuget)),
         Box::new(nuget_source::NugetSources::new(&policy.nuget)),
+        Box::new(nested_repo::NestedRepos),
     ];
     Ok(rules)
 }
@@ -37,7 +39,8 @@ pub fn run_all(changes: &ChangeSet, policy: &Policy) -> Result<Vec<Finding>> {
         findings.extend(rule.check(changes)?);
     }
     for f in &mut findings {
-        if let Some(flag) = changes.hidden.get(&f.file) {
+        // `hidden` has the path of a nested repository without the `/`.
+        if let Some(flag) = changes.hidden.get(f.file.trim_end_matches('/')) {
             f.message.push_str(&format!(
                 " (`git status` does not show this change: the file is marked {flag})"
             ));

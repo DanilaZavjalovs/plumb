@@ -332,12 +332,16 @@ impl Rule for RiskyFiles {
             .files
             .iter()
             .filter_map(|file| {
-                let p = find_pattern(&file.path)?;
+                // A submodule at `.claude` is what the pattern `.claude/` means.
+                let (path, p) = [Some(file.path.clone()), file.folder()]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|path| find_pattern(&path).map(|p| (path, p)))?;
                 Some(Finding::new(
                     RULE,
                     "risky-file",
                     p.severity,
-                    file.path.clone(),
+                    path,
                     None,
                     Some(p.path.to_string()),
                     format!("file {}: {}", file.status.verb(), p.why),
@@ -364,6 +368,7 @@ mod tests {
                 .map(|p| ChangedFile {
                     status: Status::Modified,
                     path: p.to_string(),
+                    repository: false,
                 })
                 .collect(),
             ..Default::default()

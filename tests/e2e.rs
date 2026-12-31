@@ -1062,6 +1062,144 @@ fn a_partial_clone_that_has_what_is_needed_is_checked() {
     assert_eq!(codes(&run.json()), want, "{}", run.stderr);
 }
 
+// ------------------------------------------------- nested repositories
+
+/// Makes `sub` a git repository of its own with one commit.
+fn nest(repo: &Repo, sub: &str) {
+    repo.write(&format!("{sub}/readme.txt"), "nested");
+    repo.git(&["init", "-q", sub]);
+    repo.git(&["-C", sub, "add", "-A"]);
+    repo.git(&["-C", sub, "commit", "-q", "-m", "nested"]);
+}
+
+#[test]
+fn a_nested_repository_is_reported_as_not_checked() {
+    let want = [("nested-repo", "warning", "sub/")];
+    for kind in ["no commit", "commit", "worktree"] {
+        let repo = Repo::new(&[("a.txt", "a")]);
+        repo.branch("feature");
+        match kind {
+            "no commit" => repo.git(&["init", "-q", "sub"]),
+            "commit" => nest(&repo, "sub"),
+            _ => repo.git(&["worktree", "add", "-q", "sub", "-b", "other"]),
+        }
+        repo.write("sub/.mcp.json", "{}");
+        let (code, report) = check_json(&repo);
+        assert_eq!(codes(&report), want, "{kind}: {report:#}");
+        assert_eq!(code, 0, "{kind}");
+        let message = report["findings"][0]["message"].as_str().unwrap();
+        assert!(message.contains("did not check"), "{message}");
+        if kind == "no commit" {
+            continue;
+        }
+        // The same finding when it is staged and when it is committed.
+        let id = report["findings"][0]["id"].clone();
+        repo.git(&["add", "sub"]);
+        for step in ["staged", "committed"] {
+            let (_, report) = check_json(&repo);
+            assert_eq!(codes(&report), want, "{kind}, {step}: {report:#}");
+            assert_eq!(report["findings"][0]["id"], id, "{kind}, {step}");
+            repo.git(&["commit", "-q", "--allow-empty", "-m", "agent work"]);
+        }
+    }
+}
+
+#[test]
+fn a_changed_submodule_is_reported_as_not_checked() {
+    // `ignore = all` keeps `git diff` and `git status` quiet.
+    for ignore in ["none", "all"] {
+        let repo = Repo::new(&[("a.txt", "a")]);
+        nest(&repo, "sub");
+        let modules =
+            format!("[submodule \"sub\"]\n\tpath = sub\n\turl = ./sub\n\tignore = {ignore}\n");
+        repo.write(".gitmodules", &modules);
+        repo.commit("submodule");
+        repo.branch("feature");
+        let (_, report) = check_json(&repo);
+        assert_eq!(codes(&report), [], "{ignore}, unchanged");
+
+        let want = [("nested-repo", "warning", "sub/")];
+        repo.write("sub/.mcp.json", "{}");
+        let (_, report) = check_json(&repo);
+        assert_eq!(codes(&report), want, "{ignore}, new file: {report:#}");
+        repo.git(&["-C", "sub", "add", "-A"]);
+        repo.git(&["-C", "sub", "commit", "-q", "-m", "agent work"]);
+        let (_, report) = check_json(&repo);
+        assert_eq!(codes(&report), want, "{ignore}, new commit: {report:#}");
+    }
+}
+
+#[test]
+fn a_protected_path_can_be_a_submodule() {
+    for glob in ["libs/sub", "libs/sub/**", "libs/**"] {
+        let policy = format!("[[protected]]\npath = \"{glob}\"\nowner = \"Libraries\"\n");
+        let repo = Repo::new(&[("plumb.toml", &policy)]);
+        nest(&repo, "libs/sub");
+        repo.commit("submodule");
+        repo.branch("feature");
+        repo.write("libs/sub/readme.txt", "changed");
+        let (_, report) = check_json(&repo);
+        let protected = with_code(&report, "protected-path");
+        assert_eq!(protected.len(), 1, "{glob}: {report:#}");
+        // The fingerprint depends on the path, so it stays as git writes it.
+        assert_eq!(protected[0]["file"], "libs/sub");
+    }
+}
+
+#[test]
+fn a_removed_submodule_is_not_reported() {
+    let repo = Repo::new(&[("a.txt", "a")]);
+    nest(&repo, "sub");
+    repo.commit("submodule");
+    repo.branch("feature");
+    repo.git(&["rm", "-q", "--cached", "sub"]);
+    fs::rename(repo.path().join("sub"), repo.path().join(".git/moved-away")).unwrap();
+    let (_, report) = check_json(&repo);
+    assert_eq!(codes(&report), []);
+}
+
+#[test]
+fn a_submodule_with_an_index_flag_is_reported() {
+    let repo = Repo::new(&[("a.txt", "a")]);
+    nest(&repo, "sub");
+    repo.commit("submodule");
+    repo.branch("feature");
+    repo.git(&["update-index", "--assume-unchanged", "sub"]);
+    repo.write("sub/readme.txt", "changed");
+    let (_, report) = check_json(&repo);
+    assert_eq!(codes(&report), [("nested-repo", "warning", "sub/")]);
+    let message = report["findings"][0]["message"].as_str().unwrap();
+    assert!(message.contains("assume-unchanged"), "{message}");
+}
+
+#[test]
+fn a_nested_repository_can_be_risky_as_a_whole() {
+    let repo = Repo::new(&[("a.txt", "a")]);
+    repo.branch("feature");
+    nest(&repo, ".claude");
+    let want = [
+        ("risky-file", "error", ".claude/"),
+        ("nested-repo", "warning", ".claude/"),
+    ];
+    let (_, report) = check_json(&repo);
+    assert_eq!(codes(&report), want, "untracked: {report:#}");
+    repo.git(&["add", ".claude"]);
+    let (_, report) = check_json(&repo);
+    assert_eq!(codes(&report), want, "staged: {report:#}");
+}
+
+#[test]
+fn an_ignored_nested_repository_is_mentioned() {
+    let repo = Repo::new(&[(".gitignore", "own/\nbuild/\n")]);
+    repo.branch("feature");
+    nest(&repo, "own");
+    repo.write("own/.mcp.json", "{}");
+    repo.write("build/out.txt", "x");
+    let (_, report) = check_json(&repo);
+    let want = [("nested-repo.ignored", "info", "own/")];
+    assert_eq!(codes(&report), want, "{report:#}");
+}
+
 // ---------------------------------------------------- hidden from git
 
 #[test]
