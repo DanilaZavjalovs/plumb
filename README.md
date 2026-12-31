@@ -3,8 +3,8 @@
 **Deterministic checks for changes made by AI coding agents.**
 One binary. No LLM. No network. An evidence record on every run.
 
-> **Status: pre-alpha.** Four rules ship today. Rule names, output fields and
-> the policy format may still change.
+> **Status: pre-alpha.** Six rules and the command `plumb prove` ship today.
+> Rule names, output fields and the policy format may still change.
 
 AI agents write code faster than people can review it. `plumb` inspects the
 change itself (your `git diff`, including uncommitted and untracked files) and
@@ -15,6 +15,10 @@ checks are next; see [ROADMAP.md](ROADMAP.md).
 
 Every finding comes from a rule you can read. Nothing is guessed and nothing
 leaves your machine.
+
+A second command, [`plumb prove`](#plumb-prove-does-the-new-test-catch-the-bug),
+runs your tests with and without the change and tells whether a new test really
+catches the bug.
 
 ## Quick start
 
@@ -50,10 +54,13 @@ warning[risky-file] global.json  #7c16b7b4
 | `--record` | off | Append this run to the local run log (also on with `PLUMB_RECORD=1`); see [Improving plumb with your own data](#improving-plumb-with-your-own-data) |
 | `--data-dir <dir>` | `plumb` inside the git directory | Where the run log and labels live |
 
-Other commands: `plumb label <id>... --as useful|noise|expected` and
+Other commands: `plumb prove` (see
+[below](#plumb-prove-does-the-new-test-catch-the-bug)),
+`plumb label <id>... --as useful|noise|expected` and
 `plumb stats [--format human|json] [--include-names]`.
 
-Exit codes: `0` clean, `1` findings at or above `--fail-on`, `2` tool error.
+Exit codes of `plumb check`: `0` clean, `1` findings at or above `--fail-on`,
+`2` tool error.
 
 ## Policy
 
@@ -246,6 +253,110 @@ The password is never copied into messages, evidence or the run log, and
 `nuget.config`. `risky-file` still flags every `nuget.config` change as an
 error; this rule explains why.
 
+## `plumb prove`: does the new test catch the bug?
+
+An agent fixes a bug and adds a test. Would that test have failed before the
+fix? `plumb prove` runs the tests twice, each time in a clean temporary git
+worktree:
+
+1. with the whole change, committed or not;
+2. with the new tests, but everything else as it is at the merge-base commit.
+
+```
+$ plumb prove --base main
+plumb: running the tests with the change ...
+plumb: running the tests without the change ...
+plumb: proven: 1 of 2 new or changed tests fail without the change
+  Shop.Tests.PriceTests.Rounds  (tests/PriceTests.cs)
+    with the change: passed, without it: failed
+  Shop.Tests.PriceTests.Zero  (tests/PriceTests.cs)
+    with the change: passed, without it: passed
+note: 1 new or changed test(s) also pass without the change
+```
+
+| New and changed tests without the change | with the change | Verdict |
+|---|---|---|
+| at least one fails | all pass | `proven` |
+| all pass | all pass | `not-proven` |
+| no report (build error, timeout, crash), or the test is not in it | any | `inconclusive` |
+| any | one fails or is skipped | `inconclusive` |
+
+If no test was added or changed, or nothing else was, there is nothing to
+prove and nothing is run.
+
+### This runs code
+
+> `plumb check` only reads. `plumb prove` builds the project and runs its tests,
+> and that includes the code in the change. **For a pull request from somebody
+> you do not trust, run it only in an isolated environment without secrets.**
+
+The change cannot choose the command: it comes from `plumb.toml` at the
+merge-base commit, or from your command line. A `[prove]` section that exists
+only in the working copy is not used, and the run ends with exit code 2.
+
+Your files, your index and your branches are not touched, and git hooks do not
+run. The worktrees are in the system's temporary folder. They are removed at the
+end, also after a timeout or Ctrl+C, and all processes that the tests have
+started are stopped. If plumb itself is killed, delete the folder
+`plumb-prove-*` there and run `git worktree prune`.
+
+### Settings
+
+```toml
+[prove]
+command = ["dotnet", "test", "--disable-build-servers", "--logger", "trx", "--results-directory", "{results}"]
+tests = ["tests/**"]     # what belongs to the tests, with their data and project files
+setup = []               # optional, runs before the tests, for example ["npm", "ci"]
+timeout_minutes = 15     # for each of the two runs
+```
+
+Commands are lists of arguments and run without a shell in the root of the
+worktree. `{results}` is an empty folder; the tests must write TRX or JUnit XML
+reports there, because an exit code does not tell a failed test from a failed
+build. Other commands that do this:
+
+- pytest: `["pytest", "--junitxml={results}/junit.xml"]`
+- vitest: `["npx", "vitest", "run", "--reporter=junit", "--outputFile={results}/junit.xml"]`
+
+Without a policy: `plumb prove --tests "tests/**" -- dotnet test --logger trx --results-directory {results}`
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--base <ref>` | default branch | As for `plumb check` |
+| `--tests <glob>` | from the policy | Files that belong to the tests; can be repeated |
+| `--timeout-minutes <n>` | from the policy, else 15 | Time for each run |
+| `--format human\|json` | `human` | Output format |
+| `--evidence <file>` | none | Also write the JSON report |
+| `--require-proven` | off | Exit code 1 for `not-proven`, 2 for `inconclusive` |
+| `-- <command>` | from the policy | The test command |
+
+Without `--require-proven` the exit code is `0` for every verdict; `2` is a tool
+error. The JSON report has neither the command line nor any output of the tests,
+because both can hold secrets. If a run gives no result, the last lines of its
+output are shown in the terminal.
+
+### What the verdict does not say
+
+- **A refactoring**, or a test for behaviour that was right before, gives
+  `not-proven`. That is expected.
+- **A new function.** In a compiled language a test that calls it cannot be built
+  without the change. That is `inconclusive` for all tests in the same project.
+  In Python or JavaScript such a test always fails without the change, so
+  `proven` says little.
+- **An unstable test** can fail in the second run by chance, which gives a false
+  `proven`. Each test runs only once.
+- **Data outside of `tests`.** If a new test needs a new file that no glob in
+  `tests` covers, it fails without the change because the file is missing. The
+  same goes for a new package version in `Directory.Packages.props`.
+- **Ignored files** such as `.env` or `node_modules` are not in the worktrees.
+  Create them with `setup`. The content of submodules is missing too.
+- **Which tests are new** is found by looking up class and method names of the
+  report in the changed test files. If that does not work, for example for a
+  test method that is inherited or has a generated name, the verdict is
+  `inconclusive`. Changed test files without a new test in the report are listed.
+- `dotnet test` with Microsoft.Testing.Platform needs the package
+  `Microsoft.Testing.Extensions.TrxReport` and other options.
+
 ## Improving plumb with your own data
 
 False positives decide whether a tool like this survives. plumb can keep a
@@ -316,6 +427,10 @@ steps:
       artifact: plumb-evidence
 ```
 
+To see whether new tests catch the bug, add
+`plumb prove --base origin/${{ github.base_ref }}` in a job **without secrets**:
+it runs the code of the pull request.
+
 Binary releases are not published yet; build from source for now.
 
 ## Using it with agents
@@ -344,8 +459,10 @@ cargo test --locked
 CI runs the same three commands on Linux, macOS and Windows for every push and
 pull request.
 
-`tests/e2e.rs` runs the real binary against temporary git repositories, so
-`git` must be on `PATH`.
+`tests/e2e.rs` and `tests/prove.rs` run the real binary against temporary git
+repositories, so `git` must be on `PATH`. The tests of `plumb prove` bring their
+own stand-in for a test runner; .NET is not needed. The three tests that are
+shown as ignored are parts of it.
 
 To build, test and capture the complete compiler and test output in one file
 (handy for reporting a failure): `./scripts/verify.sh`, or on Windows

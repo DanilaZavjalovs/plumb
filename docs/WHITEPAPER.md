@@ -75,6 +75,8 @@ The gap: deterministic, offline, diff-level checks that an agent can read, a rev
 | money-type, time-handling, rounding | Planned | Domain invariants in configured paths, such as decimal replaced by double |
 | personal-data | Planned | Personal data in test fixtures |
 
+**Proof for tests.** `plumb prove` is a separate command that runs the project's tests twice in temporary worktrees, with the change and without it, and tells whether a new test really fails without the fix. Unlike the rules it executes code of the project, so it belongs in an environment without secrets. The command to run is taken from the base branch, never from the change.
+
 **Policy.** A plumb.toml in the repository root lists protected areas, each with a path pattern, a named owner, an optional reason and a severity. Unknown keys are rejected so that a typo cannot silently disable a rule.
 
 **Output.** A human-readable report, or JSON with --format json. Exit code 0 means clean, 1 means findings at or above the chosen severity, 2 means a tool error.

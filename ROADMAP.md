@@ -10,8 +10,9 @@ needs a reason a reviewer can read.
 
 Done: CLI skeleton, git change collection (including untracked files),
 `risky-file`, `protected-path`, `nuget-package`, `nuget-source`, `nested-repo`,
-`migration-edited`, policy read from the merge-base, evidence report, and the
-feedback loop for tuning (`check --record`, `label`, `stats`).
+`migration-edited`, policy read from the merge-base, evidence report, the
+feedback loop for tuning (`check --record`, `label`, `stats`), and `plumb prove`
+(do new tests fail without the change?).
 
 **Verified so far:** CI builds the code and passes all unit and end-to-end
 tests on Linux, macOS and Windows.

@@ -37,3 +37,15 @@ allowed_sources = ["https://api.nuget.org/v3/index.json"]
 paths = ["db/changes/**/*.sql"]
 # Files this rule does not look at.
 exclude = ["src/Legacy/Migrations/**"]
+
+# `plumb prove` runs the tests with and without the change. It executes this
+# command, but only as it is in the base branch.
+[prove]
+# `{results}` is where the tests must write TRX or JUnit XML reports.
+command = ["dotnet", "test", "--disable-build-servers", "--logger", "trx", "--results-directory", "{results}"]
+# What belongs to the tests, with their data and project files.
+tests = ["tests/**"]
+# Runs before the tests, for example ["npm", "ci"].
+setup = []
+# For each of the two runs.
+timeout_minutes = 15
