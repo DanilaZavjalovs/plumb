@@ -59,9 +59,11 @@ tests on Linux, macOS and Windows.
 
 ## Phase 2: C# tests and domain rules (3-4 weeks)
 
-- tree-sitter-c-sharp integration.
-- `weakened-test`: Skip, Ignore or Explicit added; tests or assertions removed
-  (xUnit, NUnit, MSTest).
+- ~~tree-sitter-c-sharp integration~~ done.
+- ~~`weakened-test`~~ first version written: Skip, Ignore or Explicit added;
+  tests or assertions removed; assertions that cannot fail (xUnit, NUnit,
+  MSTest). What it does not see is listed in the README. Each situation has its
+  own code, so `plumb stats` shows which one is noisy.
 - `money-type`: `decimal` replaced by `double` or `float` in configured paths.
 - `time-handling`: `DateTime.Now` and time-zone changes in configured paths.
 - `rounding`: `Math.Round` and `MidpointRounding` changes in configured paths.
@@ -103,8 +105,9 @@ LLM-based review, vulnerability databases, sandboxing, auto-fixing code.
 
 - Share of findings dismissed as false positives, per rule: under 10%.
 - Median run time on a 1,000-file diff: under 1 second. Measured with a
-  release build on one Windows 11 machine: 0.5 s for 1,000 changed `.cs`
-  files. For 1,000 changed projects, the worst case, 0.7 s in a packed
+  release build on one Windows 11 machine: 0.9 s for 1,000 changed `.cs`
+  files without tests, and 1.4 s for 1,000 test files with ten tests each,
+  because those are parsed. For 1,000 changed projects 0.7 s in a packed
   repository, such as a fresh clone, and 1.1 s if no object is packed.
 - Share of agent-authored pull requests with an evidence record: 100% in the pilot.
 - Time in review and escaped defects, tracked before and after the pilot.

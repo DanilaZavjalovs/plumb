@@ -52,7 +52,7 @@ The gap: deterministic, offline, diff-level checks that an agent can read, a rev
 1. **Deterministic first.** The same input gives the same result. No model in the loop.
 2. **Prove, don’t guess.** Each finding names a rule and gives a reason. Where a rule cannot be sure, it warns instead of failing.
 3. **Offline by default.** Source code never leaves the machine.
-4. **One fast binary.** Cheap enough to run on every agent edit and in CI. (Measured on one Windows machine: 0.5 seconds for 1,000 changed source files; see ROADMAP.md.)
+4. **One fast binary.** Cheap enough to run on every agent edit and in CI. (Measured on one Windows machine: 0.9 seconds for 1,000 changed source files; see ROADMAP.md.)
 5. **Policy from the trusted base.** The policy is read from the merge-base commit, so a change cannot weaken the rules it is checked against.
 6. **Evidence by default.** Every run can leave a record.
 7. **Readable by agents and people.** Plain output for reviewers; JSON and exit codes for agents and pipelines.
@@ -71,7 +71,7 @@ The gap: deterministic, offline, diff-level checks that an agent can read, a rev
 | nuget-source | Shipped | New package sources in nuget.config: not on the allowed list, plain http, local folders, cleartext passwords |
 | migration-edited | Shipped | EF Core, Flyway and Prisma migrations that are already in the base branch and were edited, deleted or renamed |
 | nested-repo | Shipped | Folders that are git repositories of their own: Plumb says that it did not check them |
-| weakened-test | Next | Skipped or removed tests and assertions in C# |
+| weakened-test | Shipped | C# tests (xUnit, NUnit, MSTest) that were skipped or removed, that lost assertions, or whose assertions cannot fail any more |
 | money-type, time-handling, rounding | Planned | Domain invariants in configured paths, such as decimal replaced by double |
 | personal-data | Planned | Personal data in test fixtures |
 

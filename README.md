@@ -3,15 +3,16 @@
 **Deterministic checks for changes made by AI coding agents.**
 One binary. No LLM. No network. An evidence record on every run.
 
-> **Status: pre-alpha.** Six rules and the command `plumb prove` ship today.
+> **Status: pre-alpha.** Seven rules and the command `plumb prove` ship today.
 > Rule names, output fields and the policy format may still change.
 
 AI agents write code faster than people can review it. `plumb` inspects the
 change itself (your `git diff`, including uncommitted and untracked files) and
 reports only what it can prove: edits to files that control your build, CI,
 packages or agent permissions, and changes in areas that need a named owner.
-New and changed NuGet packages and package sources are checked too. Weakened tests and domain
-checks are next; see [ROADMAP.md](ROADMAP.md).
+New and changed NuGet packages and package sources are checked too, and C# tests
+that were skipped, removed or emptied. Domain checks are next; see
+[ROADMAP.md](ROADMAP.md).
 
 Every finding comes from a rule you can read. Nothing is guessed and nothing
 leaves your machine.
@@ -129,7 +130,7 @@ signed yet (see the roadmap).
 | `nuget-source` | shipped | New package sources in `nuget.config`: not in `allowed_sources`, plain `http://`, local folders, cleartext passwords |
 | `migration-edited` | shipped | Database migrations (EF Core, Flyway, Prisma, or named by the policy) that are already in the base branch and were edited, deleted or renamed |
 | `nested-repo` | shipped | Folders that are git repositories of their own (clones, worktrees, submodules): plumb says that it did not check them |
-| `weakened-test` | next | Skipped or removed tests and assertions (C#) |
+| `weakened-test` | shipped | C# tests (xUnit, NUnit, MSTest) that were skipped or removed, that lost assertions, or whose assertions cannot fail any more |
 | `money-type`, `time-handling`, `rounding` | planned | Domain invariants in configured paths |
 | `personal-data` | planned | Personal data in test fixtures |
 
@@ -232,6 +233,72 @@ Limits you should know about:
   care about it.
 - A Flyway or Prisma migration that was moved and edited at the same time is
   reported as deleted.
+
+### `weakened-test` in detail
+
+There are two ways to a green build: fix the code, or weaken the test. The rule
+looks up each test of the merge-base commit in the working copy, also in other
+changed files and under another name, and compares the two. New tests are never
+reported, however little they check.
+
+It reads the syntax of C# and knows no types. Tests are recognized by the names
+of their attributes in xUnit, NUnit and MSTest, and by names that end in `Fact`,
+`Theory` or `TestMethod`. Assertions are recognized by name too: the `Assert`
+classes, FluentAssertions, Shouldly, the checks of Moq, NSubstitute and
+FakeItEasy, and methods that are named like one, such as `VerifyTotal()`.
+Assertions in methods of the same file count for the test that calls them.
+
+| `code` | Situation | Severity |
+|---|---|---|
+| `weakened-test.skipped` | a test, a class, a row of data or a whole project is now skipped: `Skip`, `[Ignore]`, `[Explicit]`, or `Assert.Ignore()`, `Assert.Inconclusive()`, `Assert.Skip()` and `Assert.Pass()` where the test always reaches them | error |
+| `weakened-test.skipped-conditionally` | it can now be skipped: in an `if` or `#if`, with `SkipWhen`, `[Platform]` or `Until`, or the reason is a constant from elsewhere | warning |
+| `weakened-test.always-true` | fewer assertions than before, and a new one that cannot fail: `Assert.True(true)`, `Assert.Equal(1, 1)`. Warning if it only compares something with itself | error |
+| `weakened-test.no-assertions` | no assertion is left. Info if the test now calls something that plumb does not know | warning |
+| `weakened-test.fewer-assertions` | some are left | info |
+| `weakened-test.removed` | a test was deleted or commented out, or is not marked as a test any more. Info if it used something that this change also removes from the code | warning |
+| `weakened-test.unparsed` | a file was not checked, or not all of it | warning |
+
+Removed tests and lost assertions are one finding for each file, with the names
+of the tests in it.
+
+Not reported: tests that were moved, renamed or split; assertions that were
+moved into a method or another test, or rewritten with another library; tests
+that became rows of a `[Theory]` or `[TestCase]` with much the same body; and
+whatever happens to a test that was skipped before. If plumb cannot tell whether
+a test was merged or dropped, it is a warning that says so.
+
+Known mistakes. These tests are weaker, and plumb does not see it:
+
+- a strong assertion became a weak one: `Assert.Equal(3, x)` is now
+  `Assert.NotNull(x)`, or an expected value was changed;
+- the test is not built any more: `<Compile Remove="...">` in a project file,
+  or `#if` around the whole test;
+- the assertions are not reached any more: an early `return`, `if (false)`, an
+  exception that is caught and ignored;
+- rows of data were removed from a test that still has others;
+- the test is skipped in `[SetUp]`, in a constructor or in a method that it
+  calls, or its class has lost `[TestClass]`;
+- assertions were removed from a helper in another file;
+- the attribute of the tests has a name of its own, such as `[Scenario]`.
+
+And these are fine, and plumb reports them anyway:
+
+- a test was removed for a good reason that is not in the code, for example
+  because another test covers the same. That is the most common case;
+- a test was rewritten and renamed at the same time, so that less than three
+  quarters of it are the same: it counts as removed;
+- several assertions became one that checks as much, such as
+  `BeEquivalentTo()` (info).
+
+All branches of `#if` are read as if they were there together. Some do not fit,
+for example two versions of the start of a method. Of these only the first
+branch is read. If another one has changed and could have something to do with
+tests, the finding `weakened-test.unparsed` says so.
+
+How often it speaks up, measured on the last 600 C# commits each of Polly,
+Newtonsoft.Json and MQTTnet and the last 367 of Serilog, of which 1,227 change
+tests: an error in 4 (0.3%), each for a test that was really skipped, at most a
+warning in 56 (4.6%), all about removed tests, and only info in 75 (6.1%).
 
 ### `nuget-source` in detail
 
@@ -450,6 +517,11 @@ agents treat particular exit codes as blocking.
 
 ## Development
 
+The C# grammar is C code that is compiled into the binary, so the build needs a
+C compiler. Rust already needs most of it for linking: the build tools of Visual
+Studio on Windows, the Xcode command line tools on macOS, `gcc` or `clang` on
+Linux.
+
 ```sh
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
@@ -463,6 +535,12 @@ pull request.
 repositories, so `git` must be on `PATH`. The tests of `plumb prove` bring their
 own stand-in for a test runner; .NET is not needed. The three tests that are
 shown as ignored are parts of it.
+
+`tests/corpus/weakened-test` has one text file for each change that the rule must
+report (`bad`), must not report (`harmless`) or cannot be sure about
+(`unclear`), and for the known mistakes above (`missed`). If plumb is wrong
+about a change of yours, a new file there is the best bug report.
+`tests/corpus.rs` describes the format.
 
 To build, test and capture the complete compiler and test output in one file
 (handy for reporting a failure): `./scripts/verify.sh`, or on Windows
