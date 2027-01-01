@@ -1,12 +1,20 @@
 use crate::finding::Severity;
 use crate::git::ChangeSet;
+use crate::rules;
+use crate::waiver::{self, one_line, Waiver};
 use anyhow::{Context, Result};
 use globset::{GlobBuilder, GlobMatcher};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::path::Path;
+use toml::Spanned;
 
-const POLICY_FILE: &str = "plumb.toml";
+pub const POLICY_FILE: &str = "plumb.toml";
+
+/// Values of [`LoadedPolicy::source`].
+pub const EXPLICIT: &str = "explicit";
+pub const FROM_WORKTREE: &str = "worktree";
+const FROM_BASE: &str = "base";
 
 /// Unknown keys are rejected on purpose: a typo in a gate's policy
 /// must fail loudly, not silently disable a rule.
@@ -28,6 +36,16 @@ pub struct Policy {
     /// Settings for the command `plumb prove`.
     #[serde(default)]
     pub prove: Option<Prove>,
+
+    /// Findings that somebody has accepted for a limited time.
+    #[serde(default)]
+    pub waiver: Vec<Spanned<Waiver>>,
+}
+
+/// Whether a path is the policy of the repository. On Windows and macOS
+/// `Plumb.toml` is the same file.
+pub fn is_policy_file(path: &str) -> bool {
+    path.eq_ignore_ascii_case(POLICY_FILE)
 }
 
 /// A glob of the policy, matched without regard to case against paths from
@@ -125,13 +143,59 @@ impl LoadedPolicy {
     }
 
     pub fn parse(text: &str, source: &'static str) -> Result<Self> {
-        let policy: Policy = toml::from_str(text).context("invalid plumb.toml")?;
+        let policy = read(text).context("invalid plumb.toml")?;
         Ok(Self {
             policy,
             source,
             sha256: Some(hex(&Sha256::digest(text.as_bytes()))),
         })
     }
+}
+
+fn read(text: &str) -> Result<Policy> {
+    let policy: Policy = toml::from_str(text)?;
+    waiver::validate(&policy.waiver, text)?;
+    Ok(policy)
+}
+
+/// What is wrong with a policy, without the values that are in it.
+pub struct Mistake {
+    pub line: Option<u32>,
+    pub message: String,
+}
+
+/// Reads a policy that is not used for this run, as thoroughly as a run with
+/// it would.
+pub fn examine(text: &str) -> Result<Policy, Mistake> {
+    let result = read(text).and_then(|policy| rules::all(&policy, FROM_BASE).map(|_| policy));
+    result.map_err(|error| {
+        let parser = error.downcast_ref::<toml::de::Error>();
+        let line = parser
+            .and_then(|e| e.span())
+            .map(|s| line_at(text, s.start));
+        let message = match parser {
+            Some(e) => one_line(&without_values(e.message())),
+            None => format!("{error:#}"),
+        };
+        Mistake { line, message }
+    })
+}
+
+/// The parser repeats a value of the wrong type in double quotes. That could
+/// be a source URL with a password.
+fn without_values(message: &str) -> String {
+    match (message.find('"'), message.rfind('"')) {
+        (Some(from), Some(to)) if from < to => {
+            format!("{}\"...\"{}", &message[..from], &message[to + 1..])
+        }
+        _ => message.to_string(),
+    }
+}
+
+/// Number of the line with this byte, from 1.
+pub fn line_at(text: &str, byte: usize) -> u32 {
+    let before = text.as_bytes().iter().take(byte);
+    before.filter(|b| **b == b'\n').count() as u32 + 1
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -145,16 +209,16 @@ pub fn load(changes: &ChangeSet, explicit: Option<&Path>) -> Result<LoadedPolicy
     if let Some(p) = explicit {
         let text = std::fs::read_to_string(p)
             .with_context(|| format!("cannot read policy file {}", p.display()))?;
-        return LoadedPolicy::parse(&text, "explicit");
+        return LoadedPolicy::parse(&text, EXPLICIT);
     }
     if let Some(text) = changes.read_old(POLICY_FILE)? {
-        return LoadedPolicy::parse(&text, "base");
+        return LoadedPolicy::parse(&text, FROM_BASE);
     }
     let path = changes.root.join(POLICY_FILE);
     if path.exists() {
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("cannot read {}", path.display()))?;
-        return LoadedPolicy::parse(&text, "worktree");
+        return LoadedPolicy::parse(&text, FROM_WORKTREE);
     }
     Ok(LoadedPolicy::none())
 }
@@ -163,7 +227,7 @@ pub fn load(changes: &ChangeSet, explicit: Option<&Path>) -> Result<LoadedPolicy
 /// run: the change itself must not decide that.
 pub fn load_from_base(changes: &ChangeSet) -> Result<LoadedPolicy> {
     match changes.read_old(POLICY_FILE)? {
-        Some(text) => LoadedPolicy::parse(&text, "base"),
+        Some(text) => LoadedPolicy::parse(&text, FROM_BASE),
         None => Ok(LoadedPolicy::none()),
     }
 }

@@ -7,6 +7,7 @@ mod record;
 mod report;
 mod rules;
 mod stats;
+mod waiver;
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -211,7 +212,8 @@ fn check(args: CheckArgs) -> Result<ExitCode> {
     let base = base_or_default(&args.base)?;
     let changes = git::collect_changes(&base)?;
     let loaded = policy::load(&changes, args.policy.as_deref())?;
-    let findings = rules::run_all(&changes, &loaded.policy)?;
+    let mut findings = rules::run_all(&changes, &loaded)?;
+    waiver::apply(&mut findings, &loaded, waiver::today()?)?;
 
     let meta = report::Meta {
         base: &base,
@@ -230,7 +232,9 @@ fn check(args: CheckArgs) -> Result<ExitCode> {
         Format::Json => println!("{}", report::render_json(&findings, &meta)?),
     }
 
-    let failed = findings.iter().any(|f| f.severity >= args.fail_on);
+    let failed = findings
+        .iter()
+        .any(|f| f.waiver.is_none() && f.severity >= args.fail_on);
 
     if record_enabled(args.record) {
         let run = RunRecord {

@@ -3,7 +3,7 @@
 **Deterministic checks for changes made by AI coding agents.**
 One binary. No LLM. No network. An evidence record on every run.
 
-> **Status: pre-alpha.** Seven rules and the command `plumb prove` ship today.
+> **Status: pre-alpha.** Eight rules and the command `plumb prove` ship today.
 > Rule names, output fields and the policy format may still change.
 
 AI agents write code faster than people can review it. `plumb` inspects the
@@ -60,8 +60,8 @@ Other commands: `plumb prove` (see
 `plumb label <id>... --as useful|noise|expected` and
 `plumb stats [--format human|json] [--include-names]`.
 
-Exit codes of `plumb check`: `0` clean, `1` findings at or above `--fail-on`,
-`2` tool error.
+Exit codes of `plumb check`: `0` clean, `1` findings at or above `--fail-on` that
+are not [waived](#waivers), `2` tool error.
 
 ## Policy
 
@@ -82,7 +82,9 @@ severity = "error"   # info | warning (default) | error
 - The policy is read from the **merge-base commit**, so a change cannot weaken
   the policy it is being checked against.
 - `plumb.toml` is itself flagged as a risky file whenever it changes.
-- Unknown keys are rejected: a typo must fail loudly, not disable a rule.
+- Unknown keys are rejected: a typo must fail loudly, not disable a rule. If a
+  change breaks `plumb.toml`, the error `policy.invalid` says so before it reaches
+  the base branch, where every run would end with exit code 2.
 - A policy that does not exist at the merge-base (first adoption) is read
   from the working tree; `policy.source` in the evidence says which was used.
 
@@ -96,6 +98,53 @@ allowed_sources = ["https://api.nuget.org/v3/index.json"]  # any other new sourc
 
 `[migrations]` is described under [`migration-edited`](#migration-edited-in-detail).
 
+### Waivers
+
+A finding can be right and still be fine. A waiver says who accepted it, why, and
+until when:
+
+```toml
+[[waiver]]
+rule = "weakened-test.skipped"   # a rule, or one `code` of a rule
+path = "tests/Legacy/**"         # a glob, as in [[protected]]
+reason = "Waits for the test database, ticket 123"
+owner = "Jane Doe"
+until = 2027-03-31               # the last day, in UTC
+
+[[waiver]]
+id = "e366fe0b"                  # instead of rule and path: one finding
+reason = "The new deploy job was reviewed"
+owner = "Jane Doe"
+until = 2027-01-31
+```
+
+`reason`, `owner` and `until` are required. `rule` and `code` of each finding are
+in the JSON report.
+
+| Situation | What plumb does |
+|---|---|
+| the waiver is in the base branch and has not ended | the finding stays in every report with owner, reason and date, but does not count for the exit code |
+| it has ended | the finding counts again, and its message says when the waiver ended |
+| it was added or changed by this change | it is not applied; the warning `waiver.added` shows it to the reviewer |
+| there is no `plumb.toml` at the merge-base yet | the same: waivers never apply to the change that brings them |
+| a field is missing, the rule is unknown, or the date does not exist | exit code 2 |
+
+Know this before you use one:
+
+- **An `id` stands for the code, the file and the subject, not for the content.**
+  A waiver for a change of `ci.yml` also covers the next change of `ci.yml`, until
+  it ends. Keep the time short.
+- Changes of `plumb.toml` itself cannot be waived. A pull request that adds a
+  waiver is therefore always red, because it is the one place where the checks can
+  be weakened. If plumb is a required check, somebody who may bypass it has to
+  merge that pull request.
+- An open pull request gets a new waiver when its CI runs again. On your own
+  machine, merge the base branch first.
+- The result depends on the day of the run, which the evidence report records.
+  Everything else in plumb depends only on the change.
+- Waivers in a file that you name with `--policy` do apply. Do not point it at a
+  file that the change can edit.
+
 ## Evidence
 
 `--evidence plumb-evidence.json` writes a record you can keep as a CI artifact
@@ -108,11 +157,11 @@ allowed_sources = ["https://api.nuget.org/v3/index.json"]  # any other new sourc
   "generated_at_unix": 1796000000,
   "git": { "base": "main", "merge_base": "9f2c...", "head": "4be1..." },
   "policy": { "source": "base", "sha256": "..." },
-  "summary": { "errors": 2, "warnings": 1, "info": 0 },
+  "summary": { "errors": 2, "warnings": 1, "info": 0, "waived": 0 },
   "findings": [
     { "id": "e366fe0b787b", "rule": "risky-file", "code": "risky-file",
       "severity": "error", "file": ".github/workflows/ci.yml", "line": null,
-      "subject": ".github/workflows/", "message": "..." }
+      "subject": ".github/workflows/", "message": "...", "waiver": null }
   ]
 }
 ```
@@ -131,6 +180,7 @@ signed yet (see the roadmap).
 | `migration-edited` | shipped | Database migrations (EF Core, Flyway, Prisma, or named by the policy) that are already in the base branch and were edited, deleted or renamed |
 | `nested-repo` | shipped | Folders that are git repositories of their own (clones, worktrees, submodules): plumb says that it did not check them |
 | `weakened-test` | shipped | C# tests (xUnit, NUnit, MSTest) that were skipped or removed, that lost assertions, or whose assertions cannot fail any more |
+| `policy-change` | shipped | A change of `plumb.toml` that adds or changes a [waiver](#waivers), or after which plumb cannot read it |
 | `money-type`, `time-handling`, `rounding` | planned | Domain invariants in configured paths |
 | `personal-data` | planned | Personal data in test fixtures |
 

@@ -18,6 +18,8 @@ struct Summary {
     errors: usize,
     warnings: usize,
     info: usize,
+    /// Not part of the other numbers.
+    waived: usize,
 }
 
 #[derive(Serialize)]
@@ -101,11 +103,15 @@ pub fn render_prove_json(result: &prove::Report, meta: &Meta) -> Result<String> 
 }
 
 fn summarize(findings: &[Finding]) -> Summary {
-    let count = |s: Severity| findings.iter().filter(|f| f.severity == s).count();
+    let count = |s: Severity| {
+        let counts = findings.iter().filter(|f| f.waiver.is_none());
+        counts.filter(|f| f.severity == s).count()
+    };
     Summary {
         errors: count(Severity::Error),
         warnings: count(Severity::Warning),
         info: count(Severity::Info),
+        waived: findings.iter().filter(|f| f.waiver.is_some()).count(),
     }
 }
 
@@ -127,10 +133,17 @@ pub fn print_human(findings: &[Finding]) {
             &f.id[..8],
             f.message
         );
+        if let Some(w) = &f.waiver {
+            println!("    waived by {} until {}: {}", w.owner, w.until, w.reason);
+        }
     }
     let s = summarize(findings);
+    let waived = match s.waived {
+        0 => String::new(),
+        n => format!(", {n} waived"),
+    };
     println!(
-        "\n{} error(s), {} warning(s), {} info",
+        "\n{} error(s), {} warning(s), {} info{waived}",
         s.errors, s.warnings, s.info
     );
 }

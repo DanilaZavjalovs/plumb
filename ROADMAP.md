@@ -71,8 +71,8 @@ tests on Linux, macOS and Windows.
 
 ## Phase 3: evidence you can defend (3-4 weeks)
 
-- Waivers: time-boxed, with a reason and a named approver, recorded in the
-  evidence.
+- ~~Waivers: time-boxed, with a reason and a named approver, recorded in the
+  evidence~~ done (`[[waiver]]` in the policy).
 - Signed evidence (in-toto / DSSE attestation) and a `verify` command.
 - SARIF output and a Markdown PR summary.
 - Published JSON Schema; evidence schema v1 frozen.
@@ -134,7 +134,7 @@ Next for the loop:
 
 - `plumb triage`: walk through unlabeled findings of the last run
   interactively.
-- Waivers: turn an `expected` label into a reviewed entry in `plumb.toml`
+- Write a `[[waiver]]` from an `expected` label: a reviewed entry in `plumb.toml`
   (owner, reason, expiry) so it survives in the evidence report.
 - Merge logs from several machines or CI (`--data-dir` already allows it for a
   single directory).

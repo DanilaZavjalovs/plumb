@@ -72,12 +72,13 @@ The gap: deterministic, offline, diff-level checks that an agent can read, a rev
 | migration-edited | Shipped | EF Core, Flyway and Prisma migrations that are already in the base branch and were edited, deleted or renamed |
 | nested-repo | Shipped | Folders that are git repositories of their own: Plumb says that it did not check them |
 | weakened-test | Shipped | C# tests (xUnit, NUnit, MSTest) that were skipped or removed, that lost assertions, or whose assertions cannot fail any more |
+| policy-change | Shipped | Waivers that a change adds to plumb.toml, and a plumb.toml that no longer works |
 | money-type, time-handling, rounding | Planned | Domain invariants in configured paths, such as decimal replaced by double |
 | personal-data | Planned | Personal data in test fixtures |
 
 **Proof for tests.** `plumb prove` is a separate command that runs the project's tests twice in temporary worktrees, with the change and without it, and tells whether a new test really fails without the fix. Unlike the rules it executes code of the project, so it belongs in an environment without secrets. The command to run is taken from the base branch, never from the change.
 
-**Policy.** A plumb.toml in the repository root lists protected areas, each with a path pattern, a named owner, an optional reason and a severity. Unknown keys are rejected so that a typo cannot silently disable a rule.
+**Policy.** A plumb.toml in the repository root lists protected areas, each with a path pattern, a named owner, an optional reason and a severity. Unknown keys are rejected so that a typo cannot silently disable a rule. A waiver accepts a finding until a given day, with a reason and a named owner; the finding stays in every report, and a change cannot waive its own findings.
 
 **Output.** A human-readable report, or JSON with --format json. Exit code 0 means clean, 1 means findings at or above the chosen severity, 2 means a tool error.
 
@@ -130,7 +131,7 @@ Two caveats. First, the FCA’s focus is AI used in business processes such as u
 | 0 | Make it trustworthy: cross-platform tests, binaries | 1–2 weeks |
 | 1 | NuGet supply chain: packages, look-alikes, allowed feeds | 2–3 weeks |
 | 2 | C# tests and domain rules | 3–4 weeks |
-| 3 | Evidence: waivers, signing, SARIF | 3–4 weeks |
+| 3 | Evidence: waivers (done), signing, SARIF | 3–4 weeks |
 | 4 | Agent loop: hook mode, fix hints | 2–3 weeks |
 | 5 | More rules and ecosystems | Ongoing |
 

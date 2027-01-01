@@ -38,6 +38,17 @@ pub struct Finding {
     /// glob, a source URL. Never a secret.
     pub subject: Option<String>,
     pub message: String,
+    /// Set if the policy of the base branch waives the finding. It is still
+    /// reported, but does not fail the run.
+    pub waiver: Option<Box<WaivedBy>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WaivedBy {
+    pub owner: String,
+    pub reason: String,
+    /// The last day on which the waiver counts, such as `2027-03-31` (UTC).
+    pub until: String,
 }
 
 impl Finding {
@@ -60,6 +71,7 @@ impl Finding {
             line,
             subject,
             message,
+            waiver: None,
         }
     }
 }
