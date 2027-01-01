@@ -54,3 +54,6 @@ jobs:
       # With the program that the tests have built.
       - name: Test the GitHub Action
         run: bash action/test.sh
+
+      - name: Test the hook for Claude Code
+        run: bash examples/claude-code/test.sh

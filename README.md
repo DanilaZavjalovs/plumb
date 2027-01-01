@@ -605,10 +605,39 @@ the pull request.
 
 ## Using it with agents
 
-`plumb check --format json` plus the exit code is all an agent needs to see
-what it broke and fix it. Ready-made hook examples are on the roadmap. Check
-your agent's hook exit-code conventions before wiring it in, because some
-agents treat particular exit codes as blocking.
+### Claude Code
+
+With a Stop hook, plumb looks at the change whenever Claude thinks that it is
+done. If there is an error, Claude gets the findings and goes on working.
+
+1. Install plumb, so that `plumb --version` works in a terminal.
+2. Copy [`plumb.sh`](examples/claude-code/plumb.sh) to `.claude/hooks/plumb.sh`.
+3. Copy [`settings.json`](examples/claude-code/settings.json) to
+   `.claude/settings.json`. If you have this file already, add the part `Stop` to
+   its `hooks`.
+
+| plumb | What happens |
+|---|---|
+| no errors | Claude stops as usual |
+| errors | Claude goes on, once. If there are still errors when it is done again, it stops and you get a message |
+| could not do its work, or is not installed | Claude stops, and you get a notice that the change was not checked |
+
+Do not run `plumb check` as a hook without the script: for Claude Code exit code 1
+is only a notice and exit code 2 sends Claude back to work, but for plumb 1 means
+findings and 2 means that it failed.
+
+plumb compares with the default branch. If Claude works on that branch itself,
+only changes that are not committed yet are checked. On Windows the hook needs
+Git Bash, which is a part of Git for Windows.
+
+The hook is there to help the agent, not to stop it: whoever can edit
+`.claude/settings.json` can remove it. plumb reports such an edit, so let it run in
+CI as well.
+
+### Other agents
+
+`plumb check --format json` and the exit code are all an agent needs. Look up what
+exit codes mean to your agent before you write a hook.
 
 ## What plumb is not
 
@@ -634,7 +663,8 @@ cargo test --locked
 CI runs the same three commands on Linux, macOS and Windows for every push and
 pull request.
 CI also runs `action/test.sh`, which tests the scripts of the
-GitHub Action with a stand-in for GitHub: `cargo build && bash action/test.sh`.
+GitHub Action with a stand-in for GitHub, and `examples/claude-code/test.sh`. Both
+need Bash and the program from `cargo build`.
 
 `tests/e2e.rs` and `tests/prove.rs` run the real binary against temporary git
 repositories, so `git` must be on `PATH`. The tests of `plumb prove` bring their

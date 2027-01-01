@@ -28,7 +28,8 @@ tests on Linux, macOS and Windows.
 - ~~Changes that git does not show~~ done: ignored risky files,
   `assume-unchanged`, `skip-worktree`, sparse checkouts. Nested repositories
   and changed submodules are reported as not checked (`nested-repo`).
-- Optional exit-code mapping for agent hooks.
+- ~~Exit-code mapping for agent hooks~~ done for Claude Code
+  (`examples/claude-code`).
 - ~~Release binaries~~ done: a tag builds a draft release for Linux, macOS (x64
   and arm64 each) and Windows.
 - **Exit criterion:** one week on a real repository; every false positive logged.
@@ -83,7 +84,8 @@ tests on Linux, macOS and Windows.
 
 ## Phase 4: the agent loop (2-3 weeks)
 
-- Hook mode with concise output for agents; examples for the common agents.
+- Hook mode with concise output for agents; examples for more agents than Claude
+  Code.
 - Fix hints per rule, `plumb explain <rule>`, inline ignore with a mandatory
   reason.
 - Evaluate exposing `plumb check` as an MCP tool.
