@@ -1,51 +1,86 @@
-# Copy to plumb.toml in the repository root.
+# The policy of plumb for this repository. `plumb init` creates this file.
 #
-# The policy is read from the merge-base commit, so a change cannot weaken
-# the policy it is being checked against. plumb.toml itself is also
-# flagged as a risky file whenever it changes.
+# plumb works without any of it: everything below is an example and switched
+# off. To use a part, remove the `#` at the start of its lines and change the
+# values. Lines that start with `# ` are explanations.
+#
+# plumb reads this file from the base branch. A change cannot weaken the policy
+# that it is checked against, and every change of this file is reported.
 
-# Changes under these paths need sign-off from the named owner.
-# `path` is a glob in which `*` also matches `/`: `src/*` covers nested folders.
-# severity: "info" | "warning" (default) | "error"
 
-[[protected]]
-path = "src/Pricing/**"
-owner = "Head of Pricing"
-reason = "Rating engine: changes affect customer premiums"
-severity = "error"
+# --- Areas that need sign-off ------------------------------------------------
+# Any change under `path` is reported with the name of the owner. `path` is a
+# glob in which `*` also matches `/`: `src/*` covers nested folders.
+# severity: "info", "warning" (default) or "error", which fails the check.
 
-[[protected]]
-path = "src/Claims/Settlement/**"
-owner = "Head of Claims"
+#[[protected]]
+#path = "src/Pricing/**"
+#owner = "Head of Pricing"
+#reason = "Rating engine: changes affect customer premiums"
+#severity = "error"
 
-# NuGet packages (rule `nuget-package`). IDs are case-insensitive.
-[nuget]
-# Approved packages: reported as info when added, never as look-alikes.
-allow = ["Contoso.Internal.Pricing"]
+#[[protected]]
+#path = "src/Claims/Settlement/**"
+#owner = "Head of Claims"
+
+
+# --- NuGet packages (rules `nuget-package` and `nuget-source`) ---------------
+
+#[nuget]
+# Approved packages: only info when added, and never taken for imitations.
+#allow = ["Contoso.Internal.Pricing"]
 # Must not be added or changed (error).
-block = ["Some.Banned.Package"]
-# Your own package IDs: a new package that imitates one of them is reported.
-watch = ["Contoso.Internal.Claims"]
-# Approved package sources (rule `nuget-source`). Once this list is set, any
-# other new source in nuget.config is an error.
-allowed_sources = ["https://api.nuget.org/v3/index.json"]
+#block = ["Some.Banned.Package"]
+# Your own packages: a new package that imitates one of them is reported.
+#watch = ["Contoso.Internal.Claims"]
+# Approved package sources. Once this list is set, any other new source in
+# nuget.config is an error.
+#allowed_sources = ["https://api.nuget.org/v3/index.json"]
 
-# Database migrations (rule `migration-edited`). EF Core, Flyway and Prisma are
-# recognized without any setting. Both lists contain globs.
-[migrations]
+
+# --- Database migrations (rule `migration-edited`) ---------------------------
+# EF Core, Flyway and Prisma are recognized without this. Both are lists of globs.
+
+#[migrations]
 # Files of other tools that must not change once they are in the base branch.
-paths = ["db/changes/**/*.sql"]
-# Files this rule does not look at.
-exclude = ["src/Legacy/Migrations/**"]
+#paths = ["db/changes/**/*.sql"]
+# Files that this rule does not look at.
+#exclude = ["src/Legacy/Migrations/**"]
 
-# `plumb prove` runs the tests with and without the change. It executes this
-# command, but only as it is in the base branch.
-[prove]
+
+# --- Waivers -----------------------------------------------------------------
+# A finding that somebody has accepted for a limited time. It stays in the
+# report, but does not fail the check. All fields are required. A waiver works
+# once it is in the base branch.
+
+#[[waiver]]
+# A rule, or one `code` of a rule from the JSON report.
+#rule = "weakened-test.skipped"
+#path = "tests/Legacy/**"
+#reason = "Waits for the test database, ticket 123"
+#owner = "Jane Doe"
+# The last day, in UTC.
+#until = 2027-03-31
+
+#[[waiver]]
+# Instead of `rule` and `path`: the id of one finding, as plumb prints it. It
+# also covers later changes of the same file.
+#id = "e366fe0b"
+#reason = "The new deploy job was reviewed"
+#owner = "Jane Doe"
+#until = 2027-01-31
+
+
+# --- `plumb prove` -----------------------------------------------------------
+# It runs the tests with and without the change, to see whether a new test
+# catches the bug. This executes the command below, as it is in the base branch.
+
+#[prove]
 # `{results}` is where the tests must write TRX or JUnit XML reports.
-command = ["dotnet", "test", "--disable-build-servers", "--logger", "trx", "--results-directory", "{results}"]
+#command = ["dotnet", "test", "--disable-build-servers", "--logger", "trx", "--results-directory", "{results}"]
 # What belongs to the tests, with their data and project files.
-tests = ["tests/**"]
+#tests = ["tests/**"]
 # Runs before the tests, for example ["npm", "ci"].
-setup = []
+#setup = []
 # For each of the two runs.
-timeout_minutes = 15
+#timeout_minutes = 15

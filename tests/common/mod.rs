@@ -140,16 +140,21 @@ impl Repo {
     }
 
     pub fn plumb_env(&self, args: &[&str], env: &[(&str, &str)]) -> Run {
+        self.run_plumb(self.path(), args, env)
+    }
+
+    /// Runs plumb in a folder of the repository.
+    pub fn plumb_in(&self, folder: &str, args: &[&str]) -> Run {
+        self.run_plumb(&self.path().join(folder), args, &[])
+    }
+
+    fn run_plumb(&self, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Run {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_plumb"));
         isolate(&mut cmd, self.path());
         for (key, value) in env {
             cmd.env(key, value);
         }
-        let out = cmd
-            .current_dir(self.path())
-            .args(args)
-            .output()
-            .expect("run plumb");
+        let out = cmd.current_dir(dir).args(args).output().expect("run plumb");
         Run {
             code: out.status.code().expect("plumb was killed by a signal"),
             stdout: String::from_utf8_lossy(&out.stdout).into_owned(),

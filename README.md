@@ -55,7 +55,7 @@ warning[risky-file] global.json  #7c16b7b4
 | `--record` | off | Append this run to the local run log (also on with `PLUMB_RECORD=1`); see [Improving plumb with your own data](#improving-plumb-with-your-own-data) |
 | `--data-dir <dir>` | `plumb` inside the git directory | Where the run log and labels live |
 
-Other commands: `plumb prove` (see
+Other commands: `plumb init` (see [Policy](#policy)), `plumb prove` (see
 [below](#plumb-prove-does-the-new-test-catch-the-bug)),
 `plumb label <id>... --as useful|noise|expected` and
 `plumb stats [--format human|json] [--include-names]`.
@@ -65,7 +65,9 @@ are not [waived](#waivers), `2` tool error.
 
 ## Policy
 
-Copy `plumb.example.toml` to `plumb.toml` in the repository root.
+plumb works without a policy. To add one, run `plumb init`: it creates a
+`plumb.toml` in the repository root in which everything is explained and switched
+off. An existing file is never changed.
 
 ```toml
 [[protected]]

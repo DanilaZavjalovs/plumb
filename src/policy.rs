@@ -2,14 +2,18 @@ use crate::finding::Severity;
 use crate::git::ChangeSet;
 use crate::rules;
 use crate::waiver::{self, one_line, Waiver};
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use globset::{GlobBuilder, GlobMatcher};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
 use toml::Spanned;
 
 pub const POLICY_FILE: &str = "plumb.toml";
+
+/// What `plumb init` writes: every setting, but as a comment.
+const TEMPLATE: &str = include_str!("../plumb.example.toml");
 
 /// Values of [`LoadedPolicy::source`].
 pub const EXPLICIT: &str = "explicit";
@@ -223,6 +227,25 @@ pub fn load(changes: &ChangeSet, explicit: Option<&Path>) -> Result<LoadedPolicy
     Ok(LoadedPolicy::none())
 }
 
+/// Creates the policy file from the template, but never touches one that is
+/// there, whatever it is.
+pub fn create(root: &Path) -> Result<PathBuf> {
+    let path = root.join(POLICY_FILE);
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path);
+    match file {
+        Ok(mut file) => file.write_all(TEMPLATE.as_bytes()),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+            bail!("{} already exists; it was not changed", path.display())
+        }
+        Err(e) => Err(e),
+    }
+    .with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(path)
+}
+
 /// Only the policy at the merge-base commit, for settings that say what to
 /// run: the change itself must not decide that.
 pub fn load_from_base(changes: &ChangeSet) -> Result<LoadedPolicy> {
@@ -311,6 +334,39 @@ mod tests {
             .policy
             .prove
             .is_none());
+    }
+
+    #[test]
+    fn the_template_changes_nothing_until_it_is_edited() {
+        let policy = examine(TEMPLATE).map_err(|m| m.message).unwrap();
+        assert!(policy.protected.is_empty() && policy.waiver.is_empty());
+        assert!(policy.prove.is_none() && policy.nuget.block.is_empty());
+        let active = |l: &&str| !l.trim().is_empty() && !l.starts_with('#');
+        assert_eq!(TEMPLATE.lines().find(active), None);
+    }
+
+    #[test]
+    fn every_example_in_the_template_works() {
+        let setting = |line: &str| match line.strip_prefix('#') {
+            Some(rest) if !rest.is_empty() && !rest.starts_with(' ') => format!("{rest}\n"),
+            _ => "\n".to_string(),
+        };
+        let text: String = TEMPLATE.lines().map(setting).collect();
+        let policy = examine(&text).map_err(|m| m.message).unwrap();
+        assert_eq!(policy.protected.len(), 2);
+        assert_eq!(policy.waiver.len(), 2);
+        let nuget = &policy.nuget;
+        for list in [
+            &nuget.allow,
+            &nuget.block,
+            &nuget.watch,
+            &nuget.allowed_sources,
+        ] {
+            assert_eq!(list.len(), 1);
+        }
+        assert_eq!(policy.migrations.paths.len(), 1);
+        assert_eq!(policy.migrations.exclude.len(), 1);
+        assert_eq!(policy.prove.unwrap().timeout_minutes, Some(15.0));
     }
 
     #[test]

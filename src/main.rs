@@ -36,6 +36,8 @@ enum Command {
     /// Run the tests with and without the change: do the new ones catch the bug?
     /// This runs code of the project, unlike `check`
     Prove(ProveArgs),
+    /// Create a plumb.toml with examples to choose from
+    Init,
     /// Mark findings as useful, noise or expected; `plumb stats` uses the marks
     Label(LabelArgs),
     /// Summarise recorded runs and labels (the JSON form is safe to share)
@@ -277,6 +279,17 @@ fn check(args: CheckArgs) -> Result<ExitCode> {
     })
 }
 
+fn init() -> Result<ExitCode> {
+    let path = policy::create(&git::repo_root()?)?;
+    println!(
+        "Created {}\n\nEverything in it is switched off; plumb also works without it. Choose what you need\n\
+         and commit the file. It counts for a change once it is in the base branch.\n\n\
+         Next: plumb check",
+        path.display()
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
 fn label(args: LabelArgs) -> Result<ExitCode> {
     let dir = data_dir_for(args.data_dir.as_deref())?;
     let (runs, _) = record::read_all::<RunRecord>(&dir, record::RUNS_FILE)?;
@@ -332,6 +345,7 @@ fn run() -> Result<ExitCode> {
     match Cli::parse().command {
         Command::Check(args) => check(args),
         Command::Prove(args) => prove(args),
+        Command::Init => init(),
         Command::Label(args) => label(args),
         Command::Stats(args) => stats_command(args),
     }

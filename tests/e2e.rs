@@ -313,6 +313,47 @@ fn a_broken_policy_is_a_tool_error() {
     );
 }
 
+#[test]
+fn init_creates_a_policy_that_changes_nothing_yet() {
+    let repo = Repo::new(&[("src/a.cs", "class A {}")]);
+    // Also from a folder below the root.
+    let run = repo.plumb_in("src", &["init"]);
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    assert!(run.stdout.contains("plumb.toml"));
+    let text = fs::read_to_string(repo.path().join("plumb.toml")).unwrap();
+    assert!(text.contains("#[[protected]]"));
+    repo.commit("policy");
+    repo.branch("feature");
+    repo.write("src/Pricing/a.cs", "class A {}");
+    let (code, report) = check_json(&repo);
+    assert_eq!(code, 0);
+    assert_eq!(report["policy"]["source"], "base");
+    assert!(findings(&report).is_empty());
+}
+
+#[test]
+fn init_never_touches_an_existing_policy() {
+    for text in [PRICING_POLICY, "", "[[broken"] {
+        let repo = Repo::new(&[("plumb.toml", text)]);
+        let run = repo.plumb(&["init"]);
+        assert_eq!(run.code, 2, "{}", run.stdout);
+        assert!(run.stderr.contains("already exists"), "{}", run.stderr);
+        let now = fs::read_to_string(repo.path().join("plumb.toml")).unwrap();
+        assert_eq!(now, text);
+    }
+}
+
+#[test]
+fn init_needs_a_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_plumb"));
+    isolate(&mut cmd, dir.path());
+    cmd.env("GIT_CEILING_DIRECTORIES", dir.path().parent().unwrap());
+    let out = cmd.arg("init").current_dir(dir.path()).output().unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
 // ----------------------------------------------------------------- nuget
 
 #[test]
