@@ -94,6 +94,24 @@ fn default_base_is_detected() {
 }
 
 #[test]
+fn markdown_is_a_summary_with_the_same_exit_code() {
+    let repo = Repo::new(&[("src/a.cs", "class A {}")]);
+    repo.branch("feature");
+    let markdown = || repo.plumb(&["check", "--base", "main", "--format", "markdown"]);
+    let run = markdown();
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    assert!(run.stdout.starts_with("### plumb: no findings\n"));
+
+    repo.write(".github/workflows/@team #1.yml", "on: push\n");
+    repo.write("global.json", "{}");
+    let run = markdown();
+    assert_eq!(run.code, 1);
+    assert!(run.stdout.starts_with("### plumb: 1 error, 1 warning\n"));
+    let error = "- `.github/workflows/@team #1.yml`: file added: CI workflows";
+    assert!(run.stdout.contains(error), "{}", run.stdout);
+}
+
+#[test]
 fn untracked_workflow_is_flagged() {
     let repo = Repo::new(&[("src/a.cs", "class A {}")]);
     repo.branch("feature");

@@ -14,12 +14,12 @@ pub struct Meta<'a> {
 }
 
 #[derive(Serialize)]
-struct Summary {
-    errors: usize,
-    warnings: usize,
-    info: usize,
+pub struct Summary {
+    pub errors: usize,
+    pub warnings: usize,
+    pub info: usize,
     /// Not part of the other numbers.
-    waived: usize,
+    pub waived: usize,
 }
 
 #[derive(Serialize)]
@@ -102,7 +102,7 @@ pub fn render_prove_json(result: &prove::Report, meta: &Meta) -> Result<String> 
     })?)
 }
 
-fn summarize(findings: &[Finding]) -> Summary {
+pub fn summarize(findings: &[Finding]) -> Summary {
     let count = |s: Severity| {
         let counts = findings.iter().filter(|f| f.waiver.is_none());
         counts.filter(|f| f.severity == s).count()

@@ -1,5 +1,6 @@
 mod finding;
 mod git;
+mod markdown;
 mod objects;
 mod policy;
 mod prove;
@@ -48,9 +49,9 @@ struct CheckArgs {
     #[arg(long)]
     base: Option<String>,
 
-    /// Output format
-    #[arg(long, value_enum, default_value_t = Format::Human)]
-    format: Format,
+    /// Output format; `markdown` is a short summary for a pull request
+    #[arg(long, value_enum, default_value_t = CheckFormat::Human)]
+    format: CheckFormat,
 
     /// Exit with code 1 if any finding has at least this severity
     #[arg(long, value_enum, default_value_t = Severity::Error)]
@@ -149,6 +150,13 @@ enum Format {
     Json,
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum CheckFormat {
+    Human,
+    Json,
+    Markdown,
+}
+
 /// `PLUMB_RECORD` set to anything but empty or `0` turns recording on.
 fn record_enabled(flag: bool) -> bool {
     flag || std::env::var_os("PLUMB_RECORD").is_some_and(|v| !v.is_empty() && v != "0")
@@ -228,8 +236,9 @@ fn check(args: CheckArgs) -> Result<ExitCode> {
     }
 
     match args.format {
-        Format::Human => report::print_human(&findings),
-        Format::Json => println!("{}", report::render_json(&findings, &meta)?),
+        CheckFormat::Human => report::print_human(&findings),
+        CheckFormat::Json => println!("{}", report::render_json(&findings, &meta)?),
+        CheckFormat::Markdown => print!("{}", markdown::render(&findings, &meta)),
     }
 
     let failed = findings

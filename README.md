@@ -48,7 +48,7 @@ warning[risky-file] global.json  #7c16b7b4
 | Option | Default | Meaning |
 |---|---|---|
 | `--base <ref>` | default branch | Ref to compare against: `origin/HEAD` if known, else `main`, `master`, `origin/main`, `origin/master` |
-| `--format human\|json` | `human` | Output format |
+| `--format human\|json\|markdown` | `human` | Output format. `markdown` is a short summary for a pull request, with the errors first |
 | `--fail-on info\|warning\|error` | `error` | Lowest severity that fails the run |
 | `--policy <file>` | `plumb.toml` at the merge-base | Use this policy file instead |
 | `--evidence <file>` | none | Also write the JSON evidence report |

@@ -14,7 +14,7 @@ pub const POLICY_FILE: &str = "plumb.toml";
 /// Values of [`LoadedPolicy::source`].
 pub const EXPLICIT: &str = "explicit";
 pub const FROM_WORKTREE: &str = "worktree";
-const FROM_BASE: &str = "base";
+pub const FROM_BASE: &str = "base";
 
 /// Unknown keys are rejected on purpose: a typo in a gate's policy
 /// must fail loudly, not silently disable a rule.
