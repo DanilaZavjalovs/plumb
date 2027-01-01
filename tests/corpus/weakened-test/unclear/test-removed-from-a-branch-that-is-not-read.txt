@@ -1,0 +1,40 @@
+Each branch opens the class, so plumb can only read the first one. The test was
+in the other one. plumb does not know that, but it knows that something there
+has changed.
+== before tests/PriceTests.cs
+#if NET20
+public class PriceTests : OldTests
+{
+#else
+public class PriceTests
+{
+    [Fact]
+    public void Zero()
+    {
+        Assert.Equal(0, Price.Round(0));
+    }
+#endif
+
+    [Fact]
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+}
+== after tests/PriceTests.cs
+#if NET20
+public class PriceTests : OldTests
+{
+#else
+public class PriceTests
+{
+#endif
+
+    [Fact]
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+}
+== expect
+warning weakened-test.unparsed tests/PriceTests.cs:4

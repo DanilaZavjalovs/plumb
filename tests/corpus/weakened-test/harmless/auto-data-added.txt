@@ -1,0 +1,21 @@
+AutoFixture fills in the values. That is still one run of the test.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Keeps_the_value()
+    {
+        var value = 2.5m;
+        Assert.Equal(value, new Price(value).Value);
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Theory, AutoData]
+    public void Keeps_the_value(decimal value)
+    {
+        Assert.Equal(value, new Price(value).Value);
+    }
+}
+== expect

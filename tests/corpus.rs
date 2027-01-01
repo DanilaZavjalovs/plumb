@@ -1,11 +1,14 @@
 //! Runs `plumb check` on the changes in `tests/corpus`.
 //!
-//! A rule that reads code can be wrong in two ways, so there are two kinds of
-//! cases and as many harmless ones as bad ones at least:
+//! A rule that reads code can be wrong in two ways, so there are at least as
+//! many harmless cases as bad ones:
 //!
 //! - `bad`: the change weakens a test, and plumb must say so;
 //! - `harmless`: an ordinary refactoring, and plumb must say nothing;
-//! - `unclear`: plumb cannot know, so it must not report an error.
+//! - `unclear`: plumb cannot know, so it must not report an error;
+//! - `missed`: the change weakens a test, but plumb does not see it. The README
+//!   lists these. If plumb learns to see one, move the case to `bad` and
+//!   correct the README.
 //!
 //! A case is one text file. `== before PATH` and `== after PATH` start a file
 //! of the base branch and of the working copy, `== both PATH` one in both. The
@@ -101,7 +104,7 @@ fn judge(path: &Path, rule: &str, kind: &str) -> Option<String> {
     let case = parse(&fs::read_to_string(path).unwrap());
     let fits = match kind {
         "bad" => !case.expect.is_empty(),
-        "harmless" => case.expect.is_empty(),
+        "harmless" | "missed" => case.expect.is_empty(),
         _ => !case.expect.iter().any(|f| f.starts_with("error")),
     };
     let found = check(&case, rule);
@@ -122,7 +125,7 @@ fn judge(path: &Path, rule: &str, kind: &str) -> Option<String> {
 }
 
 fn run_corpus(rule: &str) {
-    let kinds = ["bad", "harmless", "unclear"];
+    let kinds = ["bad", "harmless", "unclear", "missed"];
     let sizes = kinds.map(|kind| cases(rule, kind).len());
     assert!(
         sizes[0] > 0 && sizes[1] >= sizes[0],

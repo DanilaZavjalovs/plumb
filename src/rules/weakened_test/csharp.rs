@@ -5,6 +5,7 @@
 //! MSTest.
 
 use super::assertions::Checks;
+use super::branches::{Branches, Unread};
 use super::methods::Methods;
 use anyhow::{Context, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,6 +18,8 @@ pub struct File {
     /// Set if the file could not be parsed. Nothing else is filled in then: a
     /// test that seems to be missing may just not be understood.
     pub broken: Option<Broken>,
+    /// Branches of `#if` that could not be read together with the others.
+    pub unread: Vec<Unread>,
     pub tests: Vec<Test>,
     /// The other methods, by class and name, and the line they are in.
     pub methods: BTreeMap<(String, String), u32>,
@@ -82,6 +85,15 @@ pub fn may_have_tests(text: &str) -> bool {
     ["Test", "Fact", "Theory"].iter().any(|w| text.contains(w))
 }
 
+/// Whether a part of a file can have a test in it, or something that weakens
+/// one: an assertion or what skips it.
+pub fn may_matter(text: &str) -> bool {
+    const WORDS: [&str; 7] = [
+        "Assert", "Should", "Verify", "Received", "Skip", "Ignore", "Explicit",
+    ];
+    may_have_tests(text) || WORDS.iter().any(|w| text.contains(w))
+}
+
 fn tree(text: &str) -> Result<Tree> {
     let mut parser = Parser::new();
     parser
@@ -92,33 +104,98 @@ fn tree(text: &str) -> Result<Tree> {
         .context("the C# parser gave no result")
 }
 
+/// A text that could be parsed.
+struct Parsed {
+    /// Without directives and without the branches in `unread`. Everything
+    /// else is where it was.
+    text: String,
+    tree: Tree,
+    branches: Branches,
+    unread: Vec<Unread>,
+}
+
+/// How often a file is parsed again to find the branches that do not fit.
+const TRIES: usize = 40;
+
+/// Reads the branches of `#if` together. This fails for some, for example if
+/// there are two versions of the start of a method. Of these only the first
+/// branch is read. Nothing if the text cannot be parsed like that either.
+fn parse_branches(text: &str) -> Result<Option<Parsed>> {
+    let branches = Branches::find(text);
+    let attempt = |single: &[usize]| -> Result<Option<(String, Tree)>> {
+        let text = branches.join(text, single);
+        let tree = tree(&text)?;
+        Ok((!tree.root_node().has_error()).then_some((text, tree)))
+    };
+    let mut single = Vec::new();
+    let mut best = attempt(&single)?;
+    let several = branches.several();
+    if best.is_none() && !several.is_empty() {
+        single = several;
+        best = attempt(&single)?;
+        // Adds the others again, in halves.
+        let mut open = vec![single.clone()];
+        for _ in 0..TRIES {
+            let Some(part) = open.pop().filter(|_| best.is_some()) else {
+                break;
+            };
+            let rest = single.iter().filter(|i| !part.contains(i));
+            let rest: Vec<usize> = rest.copied().collect();
+            // All of them together are known to fail.
+            let more = if rest.is_empty() {
+                None
+            } else {
+                attempt(&rest)?
+            };
+            if more.is_some() {
+                (best, single) = (more, rest);
+            } else if part.len() > 1 {
+                let (left, right) = part.split_at(part.len() / 2);
+                open.extend([right.to_vec(), left.to_vec()]);
+            }
+        }
+    }
+    let unread = branches.unread(text, &single);
+    Ok(best.map(|(text, tree)| Parsed {
+        text,
+        tree,
+        branches,
+        unread,
+    }))
+}
+
 pub fn parse(text: &str) -> Result<File> {
     let text = text.trim_start_matches('\u{feff}');
-    let tree = tree(text)?;
-    let root = tree.root_node();
-    if root.has_error() {
+    let Some(parsed) = parse_branches(text)? else {
         return Ok(File {
-            broken: Some(first_error(root)),
+            broken: Some(first_error(tree(text)?.root_node())),
             ..Default::default()
         });
-    }
-    let source = Source(text);
-    let mut file = File::default();
-    source.collect(root, &mut file);
+    };
+    let source = Source {
+        text: &parsed.text,
+        branches: parsed.branches,
+    };
+    let mut file = File {
+        unread: parsed.unread,
+        ..Default::default()
+    };
+    source.collect(parsed.tree.root_node(), &mut file);
     Ok(file)
 }
 
 /// The types in a file and their members. Nothing if the file cannot be
 /// parsed.
 pub fn declarations(text: &str) -> Result<Option<Declarations>> {
-    let tree = tree(text)?;
-    let root = tree.root_node();
-    if root.has_error() {
+    let Some(parsed) = parse_branches(text)? else {
         return Ok(None);
-    }
-    let source = Source(text);
+    };
+    let source = Source {
+        text: &parsed.text,
+        branches: parsed.branches,
+    };
     let mut found = Declarations::new();
-    let mut open = vec![(root, String::new())];
+    let mut open = vec![(parsed.tree.root_node(), String::new())];
     while let Some((node, owner)) = open.pop() {
         let name = source.field(node, "name").to_string();
         let inner = match node.kind() {
@@ -232,6 +309,8 @@ pub struct Attribute<'t> {
     /// Names, if they are given, and values.
     pub arguments: Vec<(Option<&'t str>, Node<'t>)>,
     line: u32,
+    /// The position in the text.
+    at: usize,
 }
 
 impl Attribute<'_> {
@@ -305,11 +384,14 @@ enum Effect {
     Sometimes(Skip),
 }
 
-pub struct Source<'s>(&'s str);
+pub struct Source<'s> {
+    text: &'s str,
+    branches: Branches,
+}
 
 impl<'s> Source<'s> {
     pub fn text(&self, node: Node) -> &'s str {
-        self.0.get(node.byte_range()).unwrap_or_default()
+        self.text.get(node.byte_range()).unwrap_or_default()
     }
 
     /// The text without whitespace.
@@ -343,6 +425,7 @@ impl<'s> Source<'s> {
         // A partial class can have its attributes on another part.
         let mut classes: BTreeMap<String, ClassSkips> = BTreeMap::new();
         let mut methods = Methods::new(self.has_static_assert(root));
+        let mut positions = Vec::new();
         while let Some((node, class)) = open.pop() {
             let inner = match node.kind() {
                 "global_attribute" => {
@@ -356,6 +439,7 @@ impl<'s> Source<'s> {
                         let name = self.field(node, "name").to_string();
                         file.methods.insert((class, name), line(node));
                     }
+                    positions.extend(test.as_ref().map(|_| position(node)));
                     file.tests.extend(test);
                     continue;
                 }
@@ -367,7 +451,7 @@ impl<'s> Source<'s> {
                     };
                     let skips = self.class_skips(node);
                     let known = classes.entry(full.clone()).or_default();
-                    known.off = known.off.take().or(skips.off);
+                    known.off.extend(skips.off);
                     known.conditions.extend(skips.conditions);
                     full
                 }
@@ -380,12 +464,19 @@ impl<'s> Source<'s> {
             let inside = children(node).into_iter().rev();
             open.extend(inside.map(|child| (child, inner.clone())));
         }
-        for (test, at) in file.tests.iter_mut().zip(&methods.tests) {
-            test.checks = methods.checks(*at);
-            if let Some(skips) = classes.get(&test.class) {
-                test.off = test.off.take().or_else(|| skips.off.clone());
-                test.conditions.extend(skips.conditions.iter().cloned());
+        let all = methods.tests.iter().zip(positions);
+        for (test, (method, position)) in file.tests.iter_mut().zip(all) {
+            test.checks = methods.checks(*method);
+            let Some(skips) = classes.get(&test.class) else {
+                continue;
+            };
+            for (at, skip) in &skips.off {
+                match self.branches.divide(*at, position) {
+                    true => test.conditions.push(skip.clone()),
+                    false => _ = test.off.get_or_insert_with(|| skip.clone()),
+                }
             }
+            test.conditions.extend(skips.conditions.iter().cloned());
         }
     }
 
@@ -419,6 +510,7 @@ impl<'s> Source<'s> {
                 })
                 .collect(),
             line: line(node),
+            at: node.start_byte(),
         }
     }
 
@@ -507,7 +599,7 @@ impl<'s> Source<'s> {
                 Effect::Always(skip) if several && attribute.name == "TestFixture" => {
                     skips.conditions.push(skip);
                 }
-                Effect::Always(skip) => skips.off = Some(skip),
+                Effect::Always(skip) => skips.off.push((attribute.at, skip)),
                 Effect::Sometimes(skip) => skips.conditions.push(skip),
             }
         }
@@ -538,6 +630,9 @@ impl<'s> Source<'s> {
             let mut row = attribute.has_data().then(|| self.row(attribute));
             match self.effect(attribute, false) {
                 Effect::None => {}
+                Effect::Always(skip) if self.branches.divide(attribute.at, position(node)) => {
+                    test.conditions.push(skip);
+                }
                 Effect::Always(skip) => match &mut row {
                     Some(row) => row.off = Some(skip),
                     None => test.off = Some(skip),
@@ -547,7 +642,7 @@ impl<'s> Source<'s> {
             test.rows.extend(row);
         }
         if let Some(body) = node.child_by_field_name("body") {
-            self.body(body, &mut test);
+            self.body(body, position(node), &mut test);
         }
         Some(test)
     }
@@ -560,12 +655,16 @@ impl<'s> Source<'s> {
         let values: Vec<String> = values.map(|(_, v)| self.solid(*v)).collect();
         Row {
             data: format!("{}({})", attribute.name, values.join(",")),
-            single: ["InlineData", "TestCase", "DataRow"].contains(&attribute.name),
+            // `[AutoData]` and its like make up values for one run.
+            single: ["TestCase", "DataRow"].contains(&attribute.name)
+                || ["Inline", "Auto"]
+                    .iter()
+                    .any(|start| attribute.name.starts_with(start)),
             off: None,
         }
     }
 
-    fn body(&self, body: Node, test: &mut Test) {
+    fn body(&self, body: Node, method: usize, test: &mut Test) {
         let certain = self.certain(body);
         walk(body, &mut |node| {
             if node.kind() == "comment" {
@@ -582,7 +681,8 @@ impl<'s> Source<'s> {
                     // It keeps nothing from running.
                     return true;
                 }
-                match always && is_certain {
+                let sometimes = self.branches.divide(node.start_byte(), method);
+                match always && is_certain && !sometimes {
                     true => test.off = test.off.take().or(Some(skip)),
                     false => test.conditions.push(skip),
                 }
@@ -687,6 +787,13 @@ pub fn hash(text: &str) -> u64 {
     hasher.finish()
 }
 
+/// Where a method is in the text. Its attributes can be in branches of `#if`,
+/// so its name counts.
+fn position(method: Node) -> usize {
+    let name = method.child_by_field_name("name");
+    name.unwrap_or(method).start_byte()
+}
+
 fn is_function(node: Node) -> bool {
     [
         "lambda_expression",
@@ -698,7 +805,8 @@ fn is_function(node: Node) -> bool {
 
 #[derive(Default)]
 struct ClassSkips {
-    off: Option<Skip>,
+    /// With their positions in the text.
+    off: Vec<(usize, Skip)>,
     conditions: Vec<Skip>,
 }
 

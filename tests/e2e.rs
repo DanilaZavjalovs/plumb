@@ -1944,6 +1944,43 @@ fn messages_about_removed_tests_say_what_is_known() {
 }
 
 #[test]
+fn messages_about_compiler_branches_say_what_is_known() {
+    let test = |name: &str| format!("public void {name}() => Assert.Null(new {name}X(1));");
+    let class = |body: &str| format!("public class T {{ {body} }}");
+    let a = class(&format!("\n[Fact] {}\n[Fact] {}", test("A"), test("B")));
+    let b = |before: &str, after: &str| {
+        class(&format!("\n{before}[Ignore]\n{after}[Test] {}", test("C")))
+    };
+    // Two versions of the start of a class.
+    let c = |rest: &str| {
+        let second = class("").replace('}', rest);
+        format!("#if X\npublic class T : Base {{\n#else\n{second}\n#endif\n}}")
+    };
+    let repo = Repo::new(&[
+        ("a.cs", &a),
+        ("b.cs", &b("#if X\n", "#endif\n")),
+        ("c.cs", &c(&format!("[Fact] {}", test("D")))),
+        ("d.cs", &c(&format!("[Fact] {}", test("E")))),
+    ]);
+    repo.branch("feature");
+    repo.write("a.cs", &format!("#if X\n[Ignore]\n#endif\n{a}"));
+    repo.write("b.cs", &b("", ""));
+    repo.write("c.cs", &c("[Fact]"));
+    repo.write("d.cs", "");
+    let (code, report) = check_json(&repo);
+    assert_eq!(code, 1);
+    assert_eq!(
+        weakened(&report),
+        [
+            "error b.cs: test `T.C` is now always skipped by `[Ignore]`, not only sometimes",
+            "warning a.cs: class `T`: its 2 tests can now be skipped: `[Ignore]` was added. plumb cannot tell when that happens",
+            "warning c.cs: plumb could not read all branches of `#if` in this file together, so it did not check a part that has changed",
+            "warning d.cs: plumb could not read all branches of `#if` in the version of this file in the base branch together, so it did not check a part that has changed",
+        ]
+    );
+}
+
+#[test]
 fn a_skip_hidden_by_an_index_flag_is_found() {
     let repo = Repo::new(&[("tests/PriceTests.cs", PRICE_TESTS)]);
     repo.branch("feature");

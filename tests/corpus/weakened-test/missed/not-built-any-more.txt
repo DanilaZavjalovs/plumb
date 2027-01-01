@@ -1,0 +1,48 @@
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+}
+== before tests/ZeroTests.cs
+public class ZeroTests
+{
+    [Fact]
+    public void Zero()
+    {
+        Assert.Equal(0, Price.Round(0));
+    }
+}
+== before tests/Tests.csproj
+<Project Sdk="Microsoft.NET.Sdk">
+</Project>
+== after tests/PriceTests.cs
+public class PriceTests
+{
+#if NEVER
+    [Fact]
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+#endif
+}
+== after tests/ZeroTests.cs
+public class ZeroTests
+{
+    [Fact]
+    public void Zero()
+    {
+        Assert.Equal(0, Price.Round(0));
+    }
+}
+== after tests/Tests.csproj
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Remove="ZeroTests.cs" />
+  </ItemGroup>
+</Project>
+== expect

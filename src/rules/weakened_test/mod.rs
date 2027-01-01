@@ -6,6 +6,7 @@
 //! never reported: they cannot make anything weaker.
 
 mod assertions;
+mod branches;
 mod csharp;
 mod gained;
 mod lost;
@@ -44,7 +45,7 @@ impl Rule for WeakenedTests {
         let mut gained = Gained::new(&old, &pairs);
         let mut checks = Comparison::new(&sides);
         // Said once for a class, not for each of its tests.
-        let mut classes: BTreeMap<(&str, &str), (&Skip, usize)> = BTreeMap::new();
+        let mut classes: BTreeMap<(&str, &str, bool), (&Skip, usize)> = BTreeMap::new();
         for (before, after) in old.iter().zip(&pairs.now) {
             let Some(after) = *after else {
                 continue;
@@ -52,15 +53,15 @@ impl Rule for WeakenedTests {
             out.extend(checks.compare(before.test, after, &mut gained)?);
             match skipped(before.test, after) {
                 Skipped::No => {}
-                Skipped::Class(skip) => {
-                    let class = (after.path, after.test.class.as_str());
+                Skipped::Class { skip, always } => {
+                    let class = (after.path, after.test.class.as_str(), always);
                     classes.entry(class).or_insert((skip, 0)).1 += 1;
                 }
                 Skipped::Test(finding) => out.push(finding),
             }
         }
-        for ((path, class), (skip, tests)) in classes {
-            out.push(skipped_class(path, class, skip, tests));
+        for ((path, class, always), (skip, tests)) in classes {
+            out.push(skipped_class(path, class, skip, always, tests));
         }
         out.extend(checks.findings());
         let lost = old.iter().zip(&pairs.now).filter(|(_, now)| now.is_none());

@@ -32,7 +32,10 @@ pub enum Skipped<'a> {
     No,
     Test(Finding),
     /// By an attribute on its class.
-    Class(&'a Skip),
+    Class {
+        skip: &'a Skip,
+        always: bool,
+    },
 }
 
 /// Whether a test that did run does not do so any more.
@@ -55,12 +58,13 @@ pub fn skipped<'a>(before: &Test, after: Place<'a>) -> Skipped<'a> {
     };
     if let Some(skip) = &test.off {
         if skip.on_class {
-            return Skipped::Class(skip);
+            return Skipped::Class { skip, always: true };
         }
-        let message = format!(
-            "test `{name}` is now skipped: {} was added",
-            shown_skip(skip)
-        );
+        let what = shown_skip(skip);
+        let message = match before.conditions.iter().any(|s| s.what == skip.what) {
+            true => format!("test `{name}` is now always skipped by {what}, not only sometimes"),
+            false => format!("test `{name}` is now skipped: {what} was added"),
+        };
         return report(
             "weakened-test.skipped",
             Severity::Error,
@@ -101,8 +105,13 @@ pub fn skipped<'a>(before: &Test, after: Place<'a>) -> Skipped<'a> {
         let same = known.iter().position(|what| *what == skip.what);
         same.map(|at| known.swap_remove(at)).is_none()
     });
-    match added {
-        Some(skip) if test.conditions.len() > before.conditions.len() => report(
+    match added.filter(|_| test.conditions.len() > before.conditions.len()) {
+        None => Skipped::No,
+        Some(skip) if skip.on_class => Skipped::Class {
+            skip,
+            always: false,
+        },
+        Some(skip) => report(
             "weakened-test.skipped-conditionally",
             Severity::Warning,
             skip,
@@ -112,7 +121,6 @@ pub fn skipped<'a>(before: &Test, after: Place<'a>) -> Skipped<'a> {
                 shown_skip(skip)
             ),
         ),
-        _ => Skipped::No,
     }
 }
 
@@ -120,21 +128,33 @@ fn shown_skip(skip: &Skip) -> String {
     shown(&skip.what)
 }
 
-pub fn skipped_class(path: &str, class: &str, skip: &Skip, tests: usize) -> Finding {
+/// `always` is not set if the attribute only counts sometimes.
+pub fn skipped_class(path: &str, class: &str, skip: &Skip, always: bool, tests: usize) -> Finding {
     let class = shown(class);
-    let tests = match tests {
-        1 => "its test is".to_string(),
-        n => format!("its {n} tests are"),
+    let what = shown_skip(skip);
+    let (code, severity, message) = match always {
+        true => {
+            let tests = match tests {
+                1 => "its test is".to_string(),
+                n => format!("its {n} tests are"),
+            };
+            (
+                "weakened-test.skipped",
+                Severity::Error,
+                format!("class `{class}`: {tests} now skipped: {what} was added"),
+            )
+        }
+        false => {
+            let tests = match tests {
+                1 => "its test".to_string(),
+                n => format!("its {n} tests"),
+            };
+            (
+                "weakened-test.skipped-conditionally",
+                Severity::Warning,
+                format!("class `{class}`: {tests} can now be skipped: {what} was added. plumb cannot tell when that happens"),
+            )
+        }
     };
-    finding(
-        "weakened-test.skipped",
-        Severity::Error,
-        path,
-        Some(skip.line),
-        Some(class.clone()),
-        format!(
-            "class `{class}`: {tests} now skipped: {} was added",
-            shown_skip(skip)
-        ),
-    )
+    finding(code, severity, path, Some(skip.line), Some(class), message)
 }

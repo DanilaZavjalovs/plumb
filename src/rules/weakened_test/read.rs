@@ -1,6 +1,7 @@
 //! Reads and parses the C# files of a change.
 
-use super::csharp::{self, File};
+use super::branches::Unread;
+use super::csharp::{self, File, Test};
 use super::finding;
 use super::pairs::Place;
 use super::removed::Gone;
@@ -26,7 +27,7 @@ struct Versions {
 pub struct Sides {
     pub old: Files,
     pub new: Files,
-    /// The words in the files that could not be parsed.
+    /// The words in the files that could not be parsed, or not as a whole.
     pub unread: BTreeSet<String>,
     versions: Vec<Versions>,
     gone: OnceCell<Gone>,
@@ -45,6 +46,22 @@ impl Sides {
         let file = self.new.get(lost.path);
         let file = file.filter(|f| f.methods.contains_key(&name));
         file.is_some_and(|f| f.tests.iter().any(|t| t.checks.called.contains(&name)))
+    }
+
+    /// Whether there is still a test with this name. Then only one of several
+    /// versions is gone, each in another branch of `#if`.
+    pub fn is_there(&self, lost: Place) -> bool {
+        let same = |test: &Test| {
+            let Test {
+                class,
+                name,
+                parameters,
+                ..
+            } = lost.test;
+            (&test.class, &test.name, &test.parameters) == (class, name, parameters)
+        };
+        let file = self.new.get(lost.path);
+        file.is_some_and(|file| file.tests.iter().any(same))
     }
 
     /// What the change removes from the code. Most changes do not need this,
@@ -140,9 +157,13 @@ pub fn read(changes: &ChangeSet, out: &mut Vec<Finding>) -> Result<Sides> {
     let texts: Vec<&str> = wanted.iter().map(|(_, text, _)| *text).collect();
     let mut sides = Sides::default();
     for ((path, text, is_old), file) in wanted.iter().zip(in_parallel(&texts, csharp::parse)?) {
-        if file.broken.is_some() && !is_old {
-            let words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
-            sides.unread.extend(words.map(String::from));
+        if !is_old {
+            let whole = file.broken.map(|_| *text);
+            let parts = file.unread.iter().map(|u| u.text.as_str());
+            for text in whole.into_iter().chain(parts) {
+                let words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
+                sides.unread.extend(words.map(String::from));
+            }
         }
         let side = match is_old {
             true => &mut sides.old,
@@ -212,16 +233,33 @@ fn unreadable(path: &str) -> Finding {
     )
 }
 
-/// Says that the tests in a file were not checked.
+/// Says that the tests in a file were not checked, or not all of them.
 fn unparsed(versions: &Versions, sides: &Sides) -> Option<Finding> {
-    let broken = |files: &Files| files.get(&versions.path).and_then(|f| f.broken);
     // Without tests before there is nothing that can be weakened.
-    let had_tests = versions.old.as_deref().is_some_and(csharp::may_have_tests);
-    let (line, which) = match (broken(&sides.new), broken(&sides.old)) {
-        _ if !had_tests => return None,
-        (Some(broken), _) => (broken.line, "this file"),
-        (None, Some(_)) => (None, "the version of this file in the base branch"),
-        (None, None) => return None,
+    if !versions.old.as_deref().is_some_and(csharp::may_have_tests) {
+        return None;
+    }
+    let old = sides.old.get(&versions.path);
+    let new = sides.new.get(&versions.path);
+    let broken = |file: Option<&File>| file.and_then(|f| f.broken);
+    const THIS: &str = "this file";
+    const BASE: &str = "the version of this file in the base branch";
+    let whole = |which: &str| {
+        format!("plumb could not parse {which} as C#, so it did not check whether its tests were weakened")
+    };
+    let part = |which: &str| {
+        format!("plumb could not read all branches of `#if` in {which} together, so it did not check a part that has changed")
+    };
+    let (line, message) = if let Some(broken) = broken(new) {
+        (broken.line, whole(THIS))
+    } else if broken(old).is_some() {
+        (None, whole(BASE))
+    } else if let Some(line) = changed(new, old) {
+        (Some(line), part(THIS))
+    } else if changed(old, new).is_some() {
+        (None, part(BASE))
+    } else {
+        return None;
     };
     Some(finding(
         "weakened-test.unparsed",
@@ -229,8 +267,21 @@ fn unparsed(versions: &Versions, sides: &Sides) -> Option<Finding> {
         &versions.path,
         line,
         None,
-        format!("plumb could not parse {which} as C#, so it did not check whether its tests were weakened"),
+        message,
     ))
+}
+
+/// The line of a part that was not read, is not the same in the other version
+/// and can have something to do with tests.
+fn changed(file: Option<&File>, other: Option<&File>) -> Option<u32> {
+    let unread = |file: Option<&'_ File>| -> Vec<Unread> {
+        file.map(|f| f.unread.clone()).unwrap_or_default()
+    };
+    let others = unread(other);
+    let same = |part: &Unread| others.iter().any(|o| o.text == part.text);
+    let mut all = unread(file).into_iter();
+    all.find(|part| !same(part) && csharp::may_matter(&part.text))
+        .map(|part| part.line)
 }
 
 #[cfg(test)]

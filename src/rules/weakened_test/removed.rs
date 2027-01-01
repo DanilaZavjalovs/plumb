@@ -37,6 +37,7 @@ pub fn removed<'a>(
         let silent = place.test.off.is_some()
             || sides.unread.contains(&place.test.name)
             || sides.is_called(place)
+            || sides.is_there(place)
             || gained.absorbs(place);
         if !silent {
             unsure.push(place);

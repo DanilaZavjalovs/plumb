@@ -1,0 +1,25 @@
+One framework skipped this test before. Now all of them do.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Test]
+#if NET20
+    [Ignore("not on .NET 2.0")]
+#endif
+    public void Rounds()
+    {
+        Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Test]
+    [Ignore("not on .NET 2.0")]
+    public void Rounds()
+    {
+        Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+    }
+}
+== expect
+error weakened-test.skipped tests/PriceTests.cs:4 | PriceTests.Rounds

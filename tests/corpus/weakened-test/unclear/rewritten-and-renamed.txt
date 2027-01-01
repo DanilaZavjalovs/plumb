@@ -1,0 +1,23 @@
+Too little is left to tell that it is the same test.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        var price = new Price(2.5m, Currency.Euro);
+        Assert.Equal(3, price.Rounded);
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Half_is_rounded_up()
+    {
+        var basket = Basket.With(new Item("apple", 2.5m));
+        Assert.Equal(3, basket.Total.Rounded);
+    }
+}
+== expect
+warning weakened-test.removed tests/PriceTests.cs | PriceTests.Rounds

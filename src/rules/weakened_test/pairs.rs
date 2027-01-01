@@ -2,7 +2,7 @@
 //! moved or renamed.
 
 use super::csharp::Test;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// A test and the file it is in.
 #[derive(Debug, Clone, Copy)]
@@ -30,6 +30,26 @@ pub struct Pairs<'a> {
 pub fn pair<'a>(old: &[Place<'a>], new: &[Place<'a>]) -> Pairs<'a> {
     let mut pairs: Vec<Option<usize>> = vec![None; old.len()];
     let mut free: BTreeSet<usize> = (0..new.len()).collect();
+
+    // Several tests can have the same name and parameters, each in another
+    // branch of `#if`. Those that are alike belong together.
+    let mut same: BTreeMap<_, (Vec<usize>, Vec<usize>)> = BTreeMap::new();
+    let key = |place: &Place<'a>| {
+        let test = place.test;
+        (place.path, &test.class, &test.name, &test.parameters)
+    };
+    for (i, place) in old.iter().enumerate() {
+        same.entry(key(place)).or_default().0.push(i);
+    }
+    for (at, place) in new.iter().enumerate() {
+        same.entry(key(place)).or_default().1.push(at);
+    }
+    let several = same.values().filter(|(a, b)| a.len().max(b.len()) > 1);
+    let candidates = several.flat_map(|(a, b)| {
+        let all = a.iter().flat_map(|i| b.iter().map(move |at| (*i, *at)));
+        all.filter_map(|(i, at)| rate(old, new, i, at, 0.0))
+    });
+    choose(candidates.collect(), &mut pairs, &mut free);
 
     // At the same place: overloads first, then whatever has the name.
     for with_parameters in [true, false] {
@@ -69,15 +89,56 @@ pub fn pair<'a>(old: &[Place<'a>], new: &[Place<'a>]) -> Pairs<'a> {
     }
     choose(candidates, &mut pairs, &mut free);
     let mut candidates = Vec::new();
+    let index = Index::new(free.iter().map(|at| (*at, &new[*at].test.words[..])));
     for i in lost(&pairs) {
-        for at in &free {
-            candidates.extend(rate(old, new, i, *at, SAME_BODY));
+        for at in index.similar(&old[i].test.words, SAME_BODY) {
+            candidates.extend(rate(old, new, i, at, SAME_BODY));
         }
     }
     choose(candidates, &mut pairs, &mut free);
     Pairs {
         now: pairs.into_iter().map(|at| at.map(|at| new[at])).collect(),
         new: free.into_iter().map(|at| new[at]).collect(),
+    }
+}
+
+/// The tests that each word is in. Without it, replacing some thousand tests
+/// takes many seconds, because each one is compared with all others.
+struct Index(HashMap<u64, Vec<usize>>);
+
+impl Index {
+    fn new<'w>(tests: impl Iterator<Item = (usize, &'w [u64])>) -> Self {
+        let mut index: HashMap<u64, Vec<usize>> = HashMap::new();
+        for (at, words) in tests {
+            for same in words.chunk_by(|a, b| a == b) {
+                index.entry(same[0]).or_default().push(at);
+            }
+        }
+        Index(index)
+    }
+
+    /// All tests that can have at least `least` in common with these words,
+    /// and some that do not.
+    fn similar(&self, words: &[u64], least: f64) -> BTreeSet<usize> {
+        // `alike` is 2 * common / (a + b), and b is not less than what is in
+        // common. So at least this many words of `a` are in both:
+        let common = (least * words.len() as f64 / (2.0 - least)).ceil() as usize;
+        // Without so many of its words there is at least one of them left.
+        // The rare ones are in few tests.
+        let enough = (words.len() + 1).saturating_sub(common.max(1));
+        let tests = |word: &u64| self.0.get(word).map_or(&[][..], Vec::as_slice);
+        let mut groups: Vec<&[u64]> = words.chunk_by(|a, b| a == b).collect();
+        groups.sort_by_key(|same| (tests(&same[0]).len(), same[0]));
+        let mut found = BTreeSet::new();
+        let mut seen = 0;
+        for same in groups {
+            if seen >= enough {
+                break;
+            }
+            found.extend(tests(&same[0]));
+            seen += same.len();
+        }
+        found
     }
 }
 
@@ -234,5 +295,49 @@ mod tests {
     fn counts_common_words() {
         assert_eq!(common(&[1, 1, 2, 5], &[1, 2, 2, 5]), 3);
         assert_eq!(common(&[], &[1]), 0);
+    }
+
+    #[test]
+    fn the_index_loses_no_similar_test() {
+        // Numbers that look random, but are the same in every run.
+        let mut state = 7u64;
+        let mut next = |below: u64| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) % below
+        };
+        let mut all: Vec<Vec<u64>> = Vec::new();
+        for i in 0..400 {
+            let mut words: Vec<u64> = match i % 4 {
+                // Much the same as an earlier one.
+                1.. if i > 4 => {
+                    let mut words = all[next(i) as usize].clone();
+                    for _ in 0..next(5) {
+                        words.push(next(30));
+                    }
+                    let gone = next(5) as usize;
+                    words.drain(..gone.min(words.len()));
+                    words
+                }
+                _ => (0..next(25)).map(|_| next(30)).collect(),
+            };
+            words.sort_unstable();
+            all.push(words);
+        }
+        let index = Index::new(all.iter().enumerate().map(|(at, words)| (at, &words[..])));
+        for least in [0.3, SAME_NAME, SAME_BODY, 1.0] {
+            let mut similar = 0;
+            for words in &all {
+                let found = index.similar(words, least);
+                for (at, other) in all.iter().enumerate() {
+                    if alike(words, other, least).is_some() {
+                        similar += 1;
+                        assert!(found.contains(&at), "{words:?} {other:?} {least}");
+                    }
+                }
+            }
+            assert!(similar > 300, "{least}: {similar}");
+        }
     }
 }
