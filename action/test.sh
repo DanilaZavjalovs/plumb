@@ -84,7 +84,7 @@ case "$method $path" in
       name=$(basename "$file")
       if command -v jq > /dev/null; then
         jq -n --arg id "${name%%.*}" --arg login "${name#*.}" --rawfile body "$file" \
-          '[{id: ($id | tonumber), user: {login: $login}, body: $body}]' | jq -r "$filter"
+          '[{id: ($id | tonumber), user: {login: $login}, body: $body}]' | jq -r "$filter" | tr -d '\r'
       elif [ "${name#*.}" = "github-actions[bot]" ] && [ "$(head -n 1 "$file")" = "<!-- plumb-check -->" ]; then
         echo "${name%%.*}"
       fi

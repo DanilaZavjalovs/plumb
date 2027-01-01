@@ -347,6 +347,19 @@ fn a_policy_that_works_or_is_deleted_is_not_invalid() {
 }
 
 #[test]
+fn a_broken_policy_can_be_deleted() {
+    let repo = repo("[[broken\n");
+    repo.write("other.toml", "");
+    repo.remove("plumb.toml");
+    let args = ["check", "--base", "main", "--format", "json"];
+    let run = repo.plumb(&[&args[..], &["--policy", "other.toml"]].concat());
+    assert_eq!(run.code, 1, "stderr: {}", run.stderr);
+    let report = run.json();
+    assert!(all(&report, "policy.invalid").is_empty());
+    assert_eq!(all(&report, "risky-file").len(), 2);
+}
+
+#[test]
 fn values_of_a_broken_policy_are_not_repeated() {
     let repo = repo("");
     let secret = "https://user:hunter2@nuget.example.com/index.json";

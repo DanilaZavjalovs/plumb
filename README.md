@@ -602,8 +602,10 @@ The output `report` is the path of the [JSON report](#evidence), for example for
   instead of `v0.1.0`.
 - The action runs on Linux, macOS and Windows. The comment needs the GitHub CLI,
   which the runners of GitHub have.
-- The workflow is checked too: the pull request that adds it is red, because plumb
-  reports every change of a workflow.
+- The pull request that adds this workflow is red, because plumb reports every
+  change of a workflow.
+- A pull request can also change the workflow that checks it. Let `CODEOWNERS`
+  require a review for `.github/`, as for every other check.
 
 ### Other CI systems
 

@@ -273,6 +273,7 @@ mod tests {
             at("<sub>"),
         ];
         assert!(order.is_sorted(), "{order:?}\n{text}");
+        assert_eq!(text.matches("d.cs").count(), 1, "{text}");
     }
 
     #[test]
@@ -328,9 +329,19 @@ mod tests {
         for severity in [Severity::Error, Severity::Warning, Severity::Info] {
             findings.extend((0..30).map(|i| finding(severity, &format!("{i}{long}"), &long)));
         }
+        // Together these would be longer than GitHub allows.
+        let waiver = WaivedBy {
+            owner: long.clone(),
+            reason: long.clone(),
+            until: "2027-03-31".to_string(),
+        };
+        for finding in &mut findings[20..30] {
+            finding.waiver = Some(Box::new(waiver.clone()));
+        }
+        findings.extend_from_within(20..30);
         let text = render(&findings, &META);
         assert!(text.chars().count() < 65_000, "{}", text.chars().count());
-        assert!(text.starts_with("### plumb: 30 errors, 30 warnings, 30 info\n"));
+        assert!(text.starts_with("### plumb: 20 errors, 30 warnings, 30 info, 20 waived\n"));
         assert!(text.contains("- and 10 more: "));
         assert_eq!(
             text.matches("<details>").count(),
