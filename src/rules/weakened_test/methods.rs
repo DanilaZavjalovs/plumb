@@ -1,7 +1,7 @@
 //! What the methods of a file check, together with the methods that they call.
 
 use super::assertions::{Assertion, Call, Checks, Library};
-use super::csharp::{children_of_kind, walk, Source};
+use super::csharp::{children_of_kind, walk, Source, Words};
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
@@ -149,6 +149,7 @@ impl Source<'_> {
         let Some(body) = node.child_by_field_name("body") else {
             return method;
         };
+        let words = self.words(body);
         let mut local = BTreeSet::new();
         walk(body, &mut |node| {
             match node.kind() {
@@ -158,11 +159,11 @@ impl Source<'_> {
                 }
                 // `Is.Not.Null.And.Not.Empty`, `x.Should().Be(1).And.Be(2)`
                 "member_access_expression" if self.field(node, "name") == "And" => {
-                    let words = self.words(node, false);
+                    let words = words.within(node, false);
                     let assertion = Assertion::one(self.solid(node), words, None);
                     method.checks.assertions.push(assertion);
                 }
-                "invocation_expression" => return self.call(node, &mut method),
+                "invocation_expression" => return self.call(node, &words, &mut method),
                 _ => {}
             }
             true
@@ -173,7 +174,7 @@ impl Source<'_> {
     }
 
     /// Notes a call. Returns whether there can be more in it.
-    fn call(&self, node: Node, method: &mut Method) -> bool {
+    fn call(&self, node: Node, words: &Words, method: &mut Method) -> bool {
         let function = node.child_by_field_name("function");
         let (Some(call), Some(function)) = (Call::new(self, node), function) else {
             return true;
@@ -188,7 +189,7 @@ impl Source<'_> {
             return true;
         }
         let assertion = || {
-            let words = self.words(node, false);
+            let words = words.within(node, false);
             Assertion::one(self.solid(node), words, library)
         };
         if is_own || !call.class.is_empty() && library != Some(Library::Assert) {
@@ -219,6 +220,13 @@ mod tests {
 
     fn checks(body: &str) -> Checks {
         test(&format!("[Fact] void M() {{ {body} }}")).checks
+    }
+
+    #[test]
+    fn assertions_can_be_deep_inside_each_other() {
+        // This takes minutes if the code is looked through again for each.
+        let (open, close) = ("Assert.True(a.B(c => ".repeat(2000), "))".repeat(2000));
+        assert_eq!(checks(&format!("{open}x{close};")).count(), 2000);
     }
 
     #[test]

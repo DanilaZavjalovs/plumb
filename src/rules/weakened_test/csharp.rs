@@ -689,14 +689,15 @@ impl<'s> Source<'s> {
             }
             true
         });
-        test.words = self.words(body, false);
-        test.names = self.words(body, true);
+        let words = self.words(body);
+        test.words = words.within(body, false);
+        test.names = words.within(body, true);
         test.names.dedup();
     }
 
-    /// The names and values in the code, hashed and sorted. Names that only
-    /// belong to assertions say nothing about what a test is for.
-    pub fn words(&self, node: Node, only_names: bool) -> Vec<u64> {
+    /// The names and values in the code. Names that only belong to assertions
+    /// say nothing about what a test is for.
+    pub fn words(&self, node: Node) -> Words {
         let mut words = Vec::new();
         walk(node, &mut |node| {
             let kind = node.kind();
@@ -706,13 +707,12 @@ impl<'s> Source<'s> {
             let is_name = kind == "identifier";
             let is_value = kind.ends_with("_literal") || kind == "string_content";
             let text = self.text(node);
-            if is_name && !IN_ASSERTIONS.contains(&text) || is_value && !only_names {
-                words.push(hash(text));
+            if is_name && !IN_ASSERTIONS.contains(&text) || is_value {
+                words.push((node.start_byte(), hash(text), is_name));
             }
             false
         });
-        words.sort_unstable();
-        words
+        Words(words)
     }
 
     /// The calls and `throw` that are reached whenever the method runs: they
@@ -777,6 +777,24 @@ impl<'s> Source<'s> {
             }
             _ => None,
         }
+    }
+}
+
+/// The words of a method in the order of the text: position, hash, and whether
+/// it is a name. Assertions can be inside each other, and looking through the
+/// tree again for each of them takes too long.
+pub struct Words(Vec<(usize, u64, bool)>);
+
+impl Words {
+    /// The hashes of those in a part of the method, sorted.
+    pub fn within(&self, node: Node, only_names: bool) -> Vec<u64> {
+        let first = self.0.partition_point(|(at, ..)| *at < node.start_byte());
+        let words = self.0[first..].iter();
+        let words = words.take_while(|(at, ..)| *at < node.end_byte());
+        let wanted = words.filter(|(.., is_name)| *is_name || !only_names);
+        let mut words: Vec<u64> = wanted.map(|(_, hash, _)| *hash).collect();
+        words.sort_unstable();
+        words
     }
 }
 

@@ -1918,6 +1918,15 @@ fn messages_about_removed_tests_say_what_is_known() {
         ("code.cs", &class(&old("H"))),
         ("src/HX.cs", "public class HX { }"),
         ("method.cs", &class(&old("I"))),
+        // Two parts of one class. What is in the other file is not "here".
+        (
+            "part1.cs",
+            &class(&format!("{} {}", old("J"), old("K"))).replace(" T ", " P "),
+        ),
+        (
+            "part2.cs",
+            &class(&rows("[InlineData(1)]")).replace(" T ", " P "),
+        ),
     ]);
     repo.branch("feature");
     repo.remove("many.cs");
@@ -1926,6 +1935,9 @@ fn messages_about_removed_tests_say_what_is_known() {
     repo.remove("code.cs");
     repo.remove("src/HX.cs");
     repo.write("method.cs", &class(&old("I").replace("[Fact] ", "")));
+    repo.write("part1.cs", &class(&old("K")).replace(" T ", " P "));
+    let more = rows("[InlineData(1)][InlineData(2)]");
+    repo.write("part2.cs", &class(&more).replace(" T ", " P "));
     let (code, report) = check_json(&repo);
     assert_eq!(code, 0);
     assert_eq!(
@@ -1934,6 +1946,7 @@ fn messages_about_removed_tests_say_what_is_known() {
             "warning many.cs: 4 tests were removed: `T.A`, `T.B`, `T.C` and 1 more",
             "warning method.cs: `T.I` is no longer marked as a test, so it does not run",
             "warning one.cs: test `T.E` was removed",
+            "warning part1.cs: test `P.J` was removed",
             "warning rows.cs: test `T.G` was removed. Another test here has more data now, so this may be a merge, but it does not look the same",
             "info code.cs: test `T.H` was removed. This change also removes `HX`, which was used there",
         ]
