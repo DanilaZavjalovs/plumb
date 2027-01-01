@@ -22,8 +22,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 # One line for each library: `name v1.2.3|MIT`. Cargo adds `(proc-macro)` to the
-# first part, and ` (*)` to the end if the library was there before.
-cargo tree --locked --target "$target" --edges normal --prefix none --format '{p}|{l}' \
+# first part, and ` (*)` to the end if the library was there before. That mark has
+# a colour of its own if the environment asks for colours.
+cargo tree --color never --locked --target "$target" --edges normal --prefix none --format '{p}|{l}' \
   | sed 's/ (\*)$//; s/ ([^|]*)|/|/' | grep -v '^plumb ' | LC_ALL=C sort -u > "$tmp/libraries"
 [ -s "$tmp/libraries" ] || fail "cargo names no libraries"
 

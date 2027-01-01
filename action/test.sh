@@ -45,6 +45,8 @@ export PATH="$tmp/bin:$PATH"
 
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -n 1)
 release="$tmp/releases/v$version"
+# As on GitHub: the output of cargo has colours although nobody looks at it.
+export CARGO_TERM_COLOR=always
 packaged=$("$root/scripts/package.sh" "$target" "$root/target/debug" "$release")
 archive=$(basename "$(tail -n 1 <<< "$packaged")")
 sha256() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi; }
@@ -59,9 +61,9 @@ case "$archive" in
 esac
 licenses="$tmp/unpacked/THIRD-PARTY-LICENSES.txt"
 # Every library that is linked in, as `name 1.2.3`.
-libraries=$(cd "$root" && cargo tree --locked --target "$target" --edges normal --prefix none \
+libraries=$(cd "$root" && cargo tree --color never --locked --target "$target" --edges normal --prefix none \
   | sed -n 's/^\([^ ]*\) v\([^ ]*\).*/\1 \2/p' | grep -v '^plumb ' | LC_ALL=C sort -u)
-named=$(sed -n 's/^\([^ ]* [0-9][^ ]*\) (.*): \[.*/\1/p' "$licenses" || true)
+named=$(LC_ALL=C sed -n 's/^\([^ ]* [0-9][^ ]*\) (.*): \[.*/\1/p' "$licenses" || true)
 check "there are libraries" grep -q '^tree-sitter ' <<< "$libraries"
 check "the archive names all of them" test "$named" = "$libraries"
 check "the archive has their licences" grep -q "Copyright (c) 2018 Max Brunsfeld" "$licenses"
@@ -73,10 +75,13 @@ case "$target" in
 esac
 # Not `not grep`: a grep that fails has not found anything either.
 has_none() { # <file> <text...>
-  local file=$1 code=0
+  local file=$1 text code
   shift
-  printf '%s\n' "$@" | grep -qF -f - "$file" || code=$?
-  [ "$code" = 1 ]
+  for text in "$@"; do
+    code=0
+    grep -qF -e "$text" "$file" || code=$?
+    [ "$code" = 1 ] || return 1
+  done
 }
 check "no folder of this computer is in it" \
   has_none "$licenses" "$HOME" "$root" "${CARGO_HOME:-.cargo/registry}" '.cargo\registry'
