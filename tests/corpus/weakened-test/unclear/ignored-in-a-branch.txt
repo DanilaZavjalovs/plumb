@@ -29,6 +29,7 @@ public class PriceTests
     {
         if (Price.Round(0) == 0) return;
         Assert.Inconclusive();
+        Assert.That(Price.Round(0), Is.EqualTo(0));
     }
 }
 == expect

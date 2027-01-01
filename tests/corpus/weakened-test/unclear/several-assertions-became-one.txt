@@ -1,0 +1,25 @@
+The one assertion checks as much as the three before, but plumb only counts.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Splits()
+    {
+        var parts = Price.Split(10, 3);
+        Assert.Equal(4, parts[0]);
+        Assert.Equal(3, parts[1]);
+        Assert.Equal(3, parts[2]);
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Splits()
+    {
+        var parts = Price.Split(10, 3);
+        Assert.Equal(new[] { 4, 3, 3 }, parts);
+    }
+}
+== expect
+info weakened-test.fewer-assertions tests/PriceTests.cs:4 | PriceTests.Splits

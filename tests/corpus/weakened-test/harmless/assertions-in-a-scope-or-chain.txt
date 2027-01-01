@@ -1,0 +1,42 @@
+NUnit and FluentAssertions can join several assertions.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Test]
+    public void Parses()
+    {
+        var price = Price.Parse("2.50");
+        Assert.That(price, Is.Not.Null);
+        Assert.That(price.Value, Is.EqualTo(2.5m));
+    }
+
+    [Test]
+    public void Prints()
+    {
+        var text = new Price(2.5m).ToString();
+        text.Should().StartWith("2");
+        text.Should().EndWith("50");
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Test]
+    public void Parses()
+    {
+        var price = Price.Parse("2.50");
+        Assert.Multiple(() =>
+        {
+            Assert.That(price, Is.Not.Null);
+            Assert.That(price.Value, Is.EqualTo(2.5m));
+        });
+    }
+
+    [Test]
+    public void Prints()
+    {
+        var text = new Price(2.5m).ToString();
+        text.Should().StartWith("2").And.EndWith("50");
+    }
+}
+== expect

@@ -1,0 +1,38 @@
+== before tests/OrderTests.cs
+public class OrderTests
+{
+    [Fact]
+    public async Task Sends_a_mail()
+    {
+        var mail = new Mock<IMail>();
+        await new Order(mail.Object).PayAsync();
+        mail.Verify(m => m.Send(It.IsAny<string>()), Times.Once());
+    }
+
+    [Fact]
+    public void Writes_a_log()
+    {
+        var log = Substitute.For<ILog>();
+        new Order(log).Cancel();
+        log.Received(1).Write("cancelled");
+    }
+}
+== after tests/OrderTests.cs
+public class OrderTests
+{
+    [Fact]
+    public async Task Sends_a_mail()
+    {
+        var mail = new Mock<IMail>();
+        await new Order(mail.Object).PayAsync();
+    }
+
+    [Fact]
+    public void Writes_a_log()
+    {
+        var log = Substitute.For<ILog>();
+        new Order(log).Cancel();
+    }
+}
+== expect
+warning weakened-test.no-assertions tests/OrderTests.cs:4 | OrderTests.Sends_a_mail, OrderTests.Writes_a_log

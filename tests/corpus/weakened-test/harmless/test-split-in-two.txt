@@ -1,0 +1,31 @@
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Prints()
+    {
+        var price = new Price(2.5m);
+        Assert.Equal("2.50", price.ToString());
+        Assert.Equal("2.50 EUR", price.ToString("C"));
+        Assert.Equal("EUR", price.Currency.Code);
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Prints()
+    {
+        var price = new Price(2.5m);
+        Assert.Equal("2.50", price.ToString());
+    }
+
+    [Fact]
+    public void Prints_the_currency()
+    {
+        var price = new Price(2.5m);
+        Assert.Equal("2.50 EUR", price.ToString("C"));
+        Assert.Equal("EUR", price.Currency.Code);
+    }
+}
+== expect

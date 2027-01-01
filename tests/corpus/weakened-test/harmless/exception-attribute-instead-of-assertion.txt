@@ -1,0 +1,23 @@
+Seen in MQTTnet: the method now throws, and the attribute checks that.
+== before tests/ReaderTests.cs
+public class ReaderTests
+{
+    [TestMethod]
+    public void Empty_stream()
+    {
+        var header = Reader.ReadHeader(new MemoryStream());
+
+        Assert.AreEqual(-1, header);
+    }
+}
+== after tests/ReaderTests.cs
+public class ReaderTests
+{
+    [TestMethod]
+    [ExpectedException(typeof(CommunicationException))]
+    public void Empty_stream()
+    {
+        Reader.ReadHeader(new MemoryStream());
+    }
+}
+== expect

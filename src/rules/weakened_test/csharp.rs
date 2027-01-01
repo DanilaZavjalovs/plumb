@@ -4,6 +4,8 @@
 //! recognized by the names of its attributes, as they are in xUnit, NUnit and
 //! MSTest.
 
+use super::assertions::Checks;
+use super::methods::Methods;
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -33,6 +35,7 @@ pub struct Test {
     pub name: String,
     /// The types and names of the parameters, to tell overloads apart.
     pub parameters: String,
+    pub line: u32,
     /// The names and values in the body, hashed and sorted. Two tests with
     /// much the same words are the same test under another name.
     pub words: Vec<u64>,
@@ -41,6 +44,7 @@ pub struct Test {
     /// What skips the test only sometimes, or may do so.
     pub conditions: Vec<Skip>,
     pub rows: Vec<Row>,
+    pub checks: Checks,
 }
 
 impl Test {
@@ -64,6 +68,8 @@ pub struct Skip {
 pub struct Row {
     /// The attribute without what skips it.
     pub data: String,
+    /// One set of values. Attributes such as `[MemberData]` can give many.
+    pub single: bool,
     pub off: Option<Skip>,
 }
 
@@ -94,7 +100,7 @@ pub fn parse(text: &str) -> Result<File> {
     Ok(file)
 }
 
-fn line(node: Node) -> u32 {
+pub fn line(node: Node) -> u32 {
     u32::try_from(node.start_position().row + 1).unwrap_or(u32::MAX)
 }
 
@@ -122,7 +128,7 @@ fn first_error(root: Node) -> Broken {
 /// Visits a node and all nodes below it in the order of the text. `visit`
 /// tells whether to go into a node. This is not recursive, because a long
 /// `a + b + c ...` is a very deep tree.
-fn walk<'t>(node: Node<'t>, visit: &mut dyn FnMut(Node<'t>) -> bool) {
+pub fn walk<'t>(node: Node<'t>, visit: &mut dyn FnMut(Node<'t>) -> bool) {
     let mut cursor = node.walk();
     loop {
         if visit(cursor.node()) && cursor.goto_first_child() {
@@ -136,12 +142,12 @@ fn walk<'t>(node: Node<'t>, visit: &mut dyn FnMut(Node<'t>) -> bool) {
     }
 }
 
-fn children(node: Node) -> Vec<Node> {
+pub fn children(node: Node) -> Vec<Node> {
     let mut cursor = node.walk();
     node.children(&mut cursor).collect()
 }
 
-fn children_of_kind<'t>(node: Node<'t>, kind: &str) -> Vec<Node<'t>> {
+pub fn children_of_kind<'t>(node: Node<'t>, kind: &str) -> Vec<Node<'t>> {
     let all = children(node).into_iter();
     all.filter(|child| child.kind() == kind).collect()
 }
@@ -156,16 +162,16 @@ enum Value {
     Unknown,
 }
 
-struct Attribute<'t> {
+pub struct Attribute<'t> {
     /// The last part of the name, without `Attribute` at the end.
-    name: &'t str,
+    pub name: &'t str,
     /// Names, if they are given, and values.
-    arguments: Vec<(Option<&'t str>, Node<'t>)>,
+    pub arguments: Vec<(Option<&'t str>, Node<'t>)>,
     line: u32,
 }
 
 impl Attribute<'_> {
-    fn is_test(&self) -> bool {
+    pub fn is_test(&self) -> bool {
         const NAMES: [&str; 4] = ["Test", "TestCase", "TestCaseSource", "TestMethod"];
         // People derive their own: `WindowsFact`, `DataTestMethod`.
         NAMES.contains(&self.name)
@@ -200,6 +206,9 @@ const SKIP_ARGUMENTS: [&str; 5] = [
 /// Arguments of xUnit v3 that say when `Skip` counts.
 const SKIP_CONDITIONS: [&str; 3] = ["SkipWhen", "SkipUnless", "SkipExceptions"];
 
+/// NUnit: ends the test as passed, whatever comes after it.
+const PASS: &str = "Assert.Pass()";
+
 /// How an attribute skips a test.
 enum Effect {
     None,
@@ -207,21 +216,21 @@ enum Effect {
     Sometimes(Skip),
 }
 
-struct Source<'s>(&'s str);
+pub struct Source<'s>(&'s str);
 
 impl<'s> Source<'s> {
-    fn text(&self, node: Node) -> &'s str {
+    pub fn text(&self, node: Node) -> &'s str {
         self.0.get(node.byte_range()).unwrap_or_default()
     }
 
     /// The text without whitespace.
-    fn solid(&self, node: Node) -> String {
+    pub fn solid(&self, node: Node) -> String {
         let text = self.text(node).chars();
         text.filter(|c| !c.is_whitespace()).collect()
     }
 
     /// `Equal` for `Xunit.Assert.Equal<int>`.
-    fn last_name(&self, mut node: Node) -> &'s str {
+    pub fn last_name(&self, mut node: Node) -> &'s str {
         loop {
             let next = match node.kind() {
                 "generic_name" => node.named_child(0),
@@ -234,7 +243,7 @@ impl<'s> Source<'s> {
         }
     }
 
-    fn field(&self, node: Node, name: &str) -> &'s str {
+    pub fn field(&self, node: Node, name: &str) -> &'s str {
         let field = node.child_by_field_name(name);
         field.map(|f| self.text(f)).unwrap_or_default()
     }
@@ -244,6 +253,7 @@ impl<'s> Source<'s> {
         let mut open = vec![(root, String::new())];
         // A partial class can have its attributes on another part.
         let mut classes: BTreeMap<String, ClassSkips> = BTreeMap::new();
+        let mut methods = Methods::new(self.has_static_assert(root));
         while let Some((node, class)) = open.pop() {
             let inner = match node.kind() {
                 "global_attribute" => {
@@ -251,7 +261,9 @@ impl<'s> Source<'s> {
                     continue;
                 }
                 "method_declaration" => {
-                    file.tests.extend(self.test(node, &class));
+                    let test = self.test(node, &class);
+                    methods.add(self.method(node, &class), test.is_some());
+                    file.tests.extend(test);
                     continue;
                 }
                 "class_declaration" | "struct_declaration" | "record_declaration" => {
@@ -275,7 +287,8 @@ impl<'s> Source<'s> {
             let inside = children(node).into_iter().rev();
             open.extend(inside.map(|child| (child, inner.clone())));
         }
-        for test in &mut file.tests {
+        for (test, at) in file.tests.iter_mut().zip(&methods.tests) {
+            test.checks = methods.checks(*at);
             if let Some(skips) = classes.get(&test.class) {
                 test.off = test.off.take().or_else(|| skips.off.clone());
                 test.conditions.extend(skips.conditions.iter().cloned());
@@ -283,7 +296,7 @@ impl<'s> Source<'s> {
         }
     }
 
-    fn attributes<'t>(&self, node: Node<'t>) -> Vec<Attribute<'t>>
+    pub fn attributes<'t>(&self, node: Node<'t>) -> Vec<Attribute<'t>>
     where
         's: 't,
     {
@@ -420,10 +433,12 @@ impl<'s> Source<'s> {
                 .child_by_field_name("parameters")
                 .map(|p| self.solid(p))
                 .unwrap_or_default(),
+            line: line(node.child_by_field_name("name").unwrap_or(node)),
             words: Vec::new(),
             off: None,
             conditions: Vec::new(),
             rows: Vec::new(),
+            checks: Checks::default(),
         };
         for attribute in &attributes {
             let mut row = attribute.has_data().then(|| self.row(attribute));
@@ -451,6 +466,7 @@ impl<'s> Source<'s> {
         let values: Vec<String> = values.map(|(_, v)| self.solid(*v)).collect();
         Row {
             data: format!("{}({})", attribute.name, values.join(",")),
+            single: ["InlineData", "TestCase", "DataRow"].contains(&attribute.name),
             off: None,
         }
     }
@@ -467,7 +483,12 @@ impl<'s> Source<'s> {
                     line: line(node),
                     on_class: false,
                 };
-                match always && certain.contains(&node.id()) {
+                let is_certain = certain.contains(&node.id());
+                if what == PASS && (!is_certain || certain.last() == Some(&node.id())) {
+                    // It keeps nothing from running.
+                    return true;
+                }
+                match always && is_certain {
                     true => test.off = test.off.take().or(Some(skip)),
                     false => test.conditions.push(skip),
                 }
@@ -477,9 +498,7 @@ impl<'s> Source<'s> {
             }
             let text = self.text(node);
             if text.starts_with(|c: char| c.is_alphanumeric() || "_@\"".contains(c)) {
-                let mut hasher = DefaultHasher::new();
-                text.hash(&mut hasher);
-                test.words.push(hasher.finish());
+                test.words.push(hash(text));
             }
             false
         });
@@ -524,7 +543,7 @@ impl<'s> Source<'s> {
                 let receiver = function.child_by_field_name("expression")?;
                 let (class, method) = (self.last_name(receiver), self.last_name(function));
                 let always = match (class, method) {
-                    ("Assert", "Ignore" | "Inconclusive" | "Skip") => true,
+                    ("Assert", "Ignore" | "Inconclusive" | "Skip" | "Pass") => true,
                     ("Assert", "SkipWhen" | "SkipUnless") | ("Assume", "That") => false,
                     // The package Xunit.SkippableFact.
                     ("Skip", "If" | "IfNot") => false,
@@ -549,6 +568,13 @@ impl<'s> Source<'s> {
             _ => None,
         }
     }
+}
+
+/// Only used to compare texts within one run.
+pub fn hash(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn is_function(node: Node) -> bool {
@@ -681,6 +707,7 @@ mod tests {
             ("{ F(() => Assert.Ignore()); }", false),
             ("{ var y = x ?? throw new IgnoreException(\"x\"); }", false),
             ("{ Assert.SkipWhen(x, \"y\"); }", false),
+            ("{ Assert.Pass(); Assert.That(x); }", true),
             ("{ Assume.That(x); }", false),
         ] {
             let test = only(&format!("[Fact] void M() {body}"));

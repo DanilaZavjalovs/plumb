@@ -1,0 +1,35 @@
+Seen in Newtonsoft.Json: the methods are now in a class of their own.
+== before tests/VersionTests.cs
+public class VersionTests
+{
+    private void Serialize(string version)
+    {
+        StringAssert.AreEqual(version, Json.Write(new Version(version)));
+    }
+
+    [Test]
+    public void Serialize()
+    {
+        Serialize("1.0");
+        Serialize("2.0");
+    }
+}
+== after tests/VersionTests.cs
+public class VersionTests
+{
+    internal static class Helper
+    {
+        internal static void Serialize(string version)
+        {
+            StringAssert.AreEqual(version, Json.Write(new Version(version)));
+        }
+    }
+
+    [Test]
+    public void Serialize()
+    {
+        Helper.Serialize("1.0");
+        Helper.Serialize("2.0");
+    }
+}
+== expect

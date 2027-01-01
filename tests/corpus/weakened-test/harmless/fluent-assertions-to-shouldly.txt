@@ -1,0 +1,36 @@
+Another library for assertions, and fewer of them.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        var price = Price.Round(2.5m);
+        price.Should().NotBe(2);
+        price.Should().Be(3);
+    }
+
+    [Fact]
+    public void Rejects_text()
+    {
+        Action parse = () => Price.Parse("abc");
+        parse.Should().Throw<FormatException>();
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        var price = Price.Round(2.5m);
+        price.ShouldBe(3);
+    }
+
+    [Fact]
+    public void Rejects_text()
+    {
+        Should.Throw<FormatException>(() => Price.Parse("abc"));
+    }
+}
+== expect

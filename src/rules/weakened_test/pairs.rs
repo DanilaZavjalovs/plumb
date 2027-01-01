@@ -18,9 +18,15 @@ const SAME_BODY: f64 = 0.75;
 /// The same for a test that has kept its name but not its file or class.
 const SAME_NAME: f64 = 0.5;
 
-/// For each old test the new one that it has become, if there is one. No new
-/// test is used twice.
-pub fn pair<'a>(old: &[Place<'a>], new: &[Place<'a>]) -> Vec<Option<Place<'a>>> {
+pub struct Pairs<'a> {
+    /// For each old test the one that it has become, if there is one. No new
+    /// test is in it twice.
+    pub now: Vec<Option<Place<'a>>>,
+    /// The tests that were not there before.
+    pub new: Vec<Place<'a>>,
+}
+
+pub fn pair<'a>(old: &[Place<'a>], new: &[Place<'a>]) -> Pairs<'a> {
     let mut pairs: Vec<Option<usize>> = vec![None; old.len()];
     let mut free: BTreeSet<usize> = (0..new.len()).collect();
 
@@ -68,7 +74,10 @@ pub fn pair<'a>(old: &[Place<'a>], new: &[Place<'a>]) -> Vec<Option<Place<'a>>> 
         }
     }
     choose(candidates, &mut pairs, &mut free);
-    pairs.into_iter().map(|at| at.map(|at| new[at])).collect()
+    Pairs {
+        now: pairs.into_iter().map(|at| at.map(|at| new[at])).collect(),
+        new: free.into_iter().map(|at| new[at]).collect(),
+    }
 }
 
 struct Candidate {
@@ -136,10 +145,12 @@ mod tests {
             class: class.to_string(),
             name: name.to_string(),
             parameters: parameters.to_string(),
+            line: 1,
             words: words.to_vec(),
             off: None,
             conditions: Vec::new(),
             rows: Vec::new(),
+            checks: Default::default(),
         }
     }
 
@@ -149,7 +160,7 @@ mod tests {
             let places = all.iter().map(|(path, test)| Place { path, test });
             places.collect()
         }
-        let found = pair(&places(old), &places(new)).into_iter();
+        let found = pair(&places(old), &places(new)).now.into_iter();
         found
             .map(|place| match place {
                 None => "-".to_string(),

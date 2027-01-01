@@ -1859,6 +1859,49 @@ fn a_skipped_test_fails_the_check() {
     assert_eq!(report["findings"][0]["line"], 4);
 }
 
+/// A test class with one test for each body.
+fn test_class(bodies: &[&str]) -> String {
+    let tests = bodies.iter().enumerate();
+    let tests: String = tests
+        .map(|(i, body)| format!("    [Fact] public void T{i}() {{ {body} }}\n"))
+        .collect();
+    format!("public class T\n{{\n{tests}}}\n")
+}
+
+#[test]
+fn messages_about_lost_assertions_say_what_is_left() {
+    let check = "Assert.Equal(1, F(\"hunter2\")); Assert.Null(G());";
+    let repo = Repo::new(&[("T.cs", &test_class(&[check; 9]))]);
+    repo.branch("feature");
+    let changed = [
+        "Assert.Equal(\"hunter2\", \"hunter2\");",
+        "Assert.True(G() == null || true); Assert.Null(G());",
+        "var x = G(); Assert.Equal(x, x);",
+        "Assert.Null(G());",
+        "F(\"hunter2\");",
+        "G();",
+        "G();",
+        "G();",
+        "Same(G());",
+    ];
+    repo.write("T.cs", &test_class(&changed));
+    let (code, report) = check_json(&repo);
+    assert_eq!(code, 1);
+    assert_eq!(
+        weakened(&report),
+        [
+            "error T.cs: test `T.T0`: `Assert.Equal` compares a value with the same value, so it cannot fail (assertions that can: 2 before, 0 now)",
+            "error T.cs: test `T.T1`: `Assert.True` gets a fixed value, so it cannot fail (assertions that can: 2 before, 1 now)",
+            "warning T.cs: test `T.T2`: `Assert.Equal` compares something with itself, so it can hardly fail (assertions that can: 2 before, 0 now)",
+            "warning T.cs: 4 tests have no assertion left that plumb recognizes: `T.T4`, `T.T5`, `T.T6` and 1 more",
+            "info T.cs: test `T.T3` has fewer assertions: 2 before, 1 now",
+            "info T.cs: test `T.T8` has no assertion left that plumb recognizes: 2 before, 0 now. A function is called instead that plumb does not know",
+        ]
+    );
+    // Values from the code can be secrets.
+    assert!(!report.to_string().contains("hunter2"));
+}
+
 #[test]
 fn a_skip_hidden_by_an_index_flag_is_found() {
     let repo = Repo::new(&[("tests/PriceTests.cs", PRICE_TESTS)]);

@@ -1,0 +1,21 @@
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Test]
+    public void Rounds() => Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+
+    [Test]
+    public void Prints() => Assert.AreEqual("2.50", new Price(2.5m).ToString());
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Test]
+    public void Rounds() => Assert.That(3, Is.EqualTo(3));
+
+    [Test]
+    public void Prints() => Assert.AreEqual("2.50", "2.50");
+}
+== expect
+error weakened-test.always-true tests/PriceTests.cs:4 | PriceTests.Rounds
+error weakened-test.always-true tests/PriceTests.cs:7 | PriceTests.Prints

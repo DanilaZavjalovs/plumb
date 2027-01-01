@@ -1,0 +1,38 @@
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        var price = Price.Parse("2.50");
+        Assert.NotNull(price);
+        Assert.Equal(3, price.Round());
+    }
+
+    [Fact]
+    public void Rounds_down()
+    {
+        var price = Price.Parse("2.40");
+        Assert.NotNull(price);
+        Assert.Equal(2, price.Round());
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds() => Check("2.50", 3);
+
+    [Fact]
+    public void Rounds_down() => Check("2.40", 2);
+
+    private static void Check(string text, int expected)
+    {
+        var price = Price.Parse(text);
+        Exists(price);
+        Assert.Equal(expected, price.Round());
+    }
+
+    private static void Exists(object value) => Assert.NotNull(value);
+}
+== expect
