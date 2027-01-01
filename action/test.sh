@@ -50,6 +50,53 @@ archive=$(basename "$(tail -n 1 <<< "$packaged")")
 sha256() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi; }
 (cd "$release" && sha256 "$archive" > SHA256SUMS)
 
+# ----------------------------------------------------------- the archive
+
+mkdir "$tmp/unpacked"
+case "$archive" in
+  *.zip) (cd "$release" && "$SYSTEMROOT/System32/tar.exe" -x -f "$archive" -C ../../unpacked) ;;
+  *) tar -xzf "$release/$archive" -C "$tmp/unpacked" ;;
+esac
+licenses="$tmp/unpacked/THIRD-PARTY-LICENSES.txt"
+# Every library that is linked in, as `name 1.2.3`.
+libraries=$(cd "$root" && cargo tree --locked --target "$target" --edges normal --prefix none \
+  | sed -n 's/^\([^ ]*\) v\([^ ]*\).*/\1 \2/p' | grep -v '^plumb ' | LC_ALL=C sort -u)
+named=$(sed -n 's/^\([^ ]* [0-9][^ ]*\) (.*): \[.*/\1/p' "$licenses" || true)
+check "there are libraries" grep -q '^tree-sitter ' <<< "$libraries"
+check "the archive names all of them" test "$named" = "$libraries"
+check "the archive has their licences" grep -q "Copyright (c) 2018 Max Brunsfeld" "$licenses"
+check "the archive has the licence of plumb" cmp "$root/LICENSE" "$tmp/unpacked/LICENSE"
+check "the archive has the notices of the Rust library" \
+  grep -q "Rust Standard Library" "$tmp/unpacked/THIRD-PARTY-LICENSES-RUST.html"
+case "$target" in
+  *-musl) check "the archive has the licence of musl" grep -q "Rich Felker, et al" "$licenses" ;;
+esac
+# Not `not grep`: a grep that fails has not found anything either.
+has_none() { # <file> <text...>
+  local file=$1 code=0
+  shift
+  printf '%s\n' "$@" | grep -qF -f - "$file" || code=$?
+  [ "$code" = 1 ]
+}
+check "no folder of this computer is in it" \
+  has_none "$licenses" "$HOME" "$root" "${CARGO_HOME:-.cargo/registry}" '.cargo\registry'
+
+# Without the text of a licence there must be no archive.
+sources="$tmp/sources/registry"
+sed "s|\(.*\) |$sources/\1-|" <<< "$libraries" | xargs mkdir -p
+while read -r name version; do
+  echo "the text of $name, and of musl: Rich Felker, et al." > "$sources/$name-$version/LICENSE"
+done <<< "$libraries"
+mkdir "$tmp/licenses"
+collect() { "$root/scripts/licenses.sh" "$target" "$tmp/licenses" "$tmp/sources" > "$tmp/collected" 2>&1; }
+check "the licences are found in the sources" collect
+rm "$sources"/strsim-*/LICENSE
+check "a library without a licence is refused" not collect
+check "and it is named" has "$tmp/collected" "no licence in the sources of strsim"
+rmdir "$sources"/strsim-*
+check "a library without sources is refused" not collect
+check "and it is named too" has "$tmp/collected" "no sources of strsim"
+
 # On Windows the runner gives paths such as D:\a\_temp.
 url_path=$tmp runner=$tmp
 if [ "$os" = Windows ]; then

@@ -754,3 +754,9 @@ yet.
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+plumb is one program with the libraries in it. Their licences are in the archive
+of a release, in `THIRD-PARTY-LICENSES.txt` and, for the standard library of Rust,
+in `THIRD-PARTY-LICENSES-RUST.html`. Keep these files with the program when you
+pass it on. `scripts/licenses.sh` writes them for each build from the sources of
+the libraries, and there is no archive if one of them has no licence.
