@@ -1,0 +1,2 @@
+# Bash does not run scripts with CRLF, which git on Windows would write.
+*.sh text eol=lf

@@ -603,6 +603,21 @@ Add a rule by implementing `Rule` in `src/rules/` and registering it in
 `src/rules/mod.rs`. Prefer a warning over an error whenever a rule cannot be
 sure.
 
+### Releases
+
+1. Set the new version in `Cargo.toml`, run `cargo build` so that `Cargo.lock`
+   has it too, and merge that.
+2. Push the tag: `git tag v0.1.0 && git push origin v0.1.0`. It must be the same
+   version. `release.yml` runs all tests, builds plumb for the five systems, runs
+   the tests again with each of these builds, and creates a **draft** release
+   with the archives and `SHA256SUMS`.
+3. Look at the draft on GitHub and publish it. The GitHub Action of this version
+   works from then on, because it downloads these files.
+
+`SHA256SUMS` comes from the same release as the archives. It finds a damaged
+download, but not a release that somebody has replaced. The files are not signed
+yet.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).

@@ -29,7 +29,8 @@ tests on Linux, macOS and Windows.
   `assume-unchanged`, `skip-worktree`, sparse checkouts. Nested repositories
   and changed submodules are reported as not checked (`nested-repo`).
 - Optional exit-code mapping for agent hooks.
-- Release binaries.
+- ~~Release binaries~~ done: a tag builds a draft release for Linux, macOS (x64
+  and arm64 each) and Windows.
 - **Exit criterion:** one week on a real repository; every false positive logged.
 
 ## Phase 1: NuGet supply chain (2-3 weeks)

@@ -2,14 +2,18 @@ name: CI
 
 on:
   push:
+    # For a tag, release.yml runs these tests.
+    branches: ["**"]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 env:
   # Pinned: clippy runs with -D warnings, so a new Rust release could otherwise
-  # break the build of an unrelated change. Raise it deliberately.
+  # break the build of an unrelated change. Raise it deliberately, and in
+  # release.yml too.
   RUSTUP_TOOLCHAIN: "1.101.0"
   CARGO_TERM_COLOR: always
 
