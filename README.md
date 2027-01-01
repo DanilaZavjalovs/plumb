@@ -513,33 +513,79 @@ heuristic can be tuned or switched off on evidence rather than a hunch.
 
 ## Use in CI
 
-`plumb` needs full history to find the merge-base, and the files in it: do not
-set `filter` for `actions/checkout`. In a partial clone (`--filter=blob:none`)
-git downloads files when they are needed. plumb switches that off, because it
-does not use the network. If something is missing, the run ends with exit code 2
-and the message says how to get it.
+### GitHub Actions
 
-**GitHub Actions**
+`.github/workflows/plumb.yml`:
 
 ```yaml
-- uses: actions/checkout@v4
-  with:
-    fetch-depth: 0
-- run: plumb check --base origin/${{ github.base_ref }} --evidence plumb-evidence.json
-- uses: actions/upload-artifact@v4
-  if: always()
-  with:
-    name: plumb-evidence
-    path: plumb-evidence.json
+name: plumb
+on: pull_request
+
+permissions:
+  contents: read
+  pull-requests: write   # for the comment
+
+concurrency:
+  group: plumb-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plumb:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # plumb needs the history
+      - uses: DanilaZavjalovs/plumb@v0.1.0
 ```
 
-**Azure Pipelines**
+The action downloads the release of plumb with the same version, compares it with
+the `SHA256SUMS` of the release, and runs `plumb check` against the base branch of
+the pull request. An error fails the job. If plumb could not do its work, the job
+fails too and says that the change was not checked.
+
+The findings are in the summary of the job and in **one** comment, which every run
+updates. A pull request without findings gets no comment.
+
+| Input | Default | Meaning |
+|---|---|---|
+| `base` | base branch of the pull request | Ref to compare against. Other events need it |
+| `fail-on` | `error` | Lowest severity that fails the job: `info`, `warning` or `error` |
+| `comment` | `true` | `false` for only the summary. Then `pull-requests: write` is not needed |
+
+The output `report` is the path of the [JSON report](#evidence), for example for
+`actions/upload-artifact`. Give the step an `id` and the upload `if: always()`.
+
+- **Pull requests from forks** and from Dependabot get a token that can only
+  read. Their findings are in the summary of the job.
+- **Do not use `pull_request_target`.** Its token can write, also for a pull
+  request from a stranger, and its checkout is not the change. The action refuses
+  to run there.
+- A tag can be moved. To be sure of what runs, write the commit SHA of the release
+  instead of `v0.1.0`.
+- The action runs on Linux, macOS and Windows. The comment needs the GitHub CLI,
+  which the runners of GitHub have.
+- The workflow is checked too: the pull request that adds it is red, because plumb
+  reports every change of a workflow.
+
+### Other CI systems
+
+Download plumb, compare the SHA-256, and run it. For example in Azure Pipelines:
 
 ```yaml
 steps:
   - checkout: self
     fetchDepth: 0
-  - script: plumb check --base origin/main --evidence $(Build.ArtifactStagingDirectory)/plumb-evidence.json
+  - script: |
+      set -e
+      cd "$(Agent.TempDirectory)"
+      url=https://github.com/DanilaZavjalovs/plumb/releases/download/v0.1.0
+      file=plumb-x86_64-unknown-linux-musl.tar.gz
+      curl -fsSLO "$url/$file" -O "$url/SHA256SUMS"
+      sha256sum --check --ignore-missing SHA256SUMS
+      tar -xzf "$file" plumb
+    displayName: Install plumb
+  - script: $(Agent.TempDirectory)/plumb check --base origin/main --evidence $(Build.ArtifactStagingDirectory)/plumb-evidence.json
   - task: PublishPipelineArtifact@1
     condition: always()
     inputs:
@@ -547,11 +593,15 @@ steps:
       artifact: plumb-evidence
 ```
 
-To see whether new tests catch the bug, add
-`plumb prove --base origin/${{ github.base_ref }}` in a job **without secrets**:
-it runs the code of the pull request.
+`plumb` needs full history to find the merge-base, and the files in it: do not use
+a shallow or a partial clone. In a partial clone (`--filter=blob:none`) git
+downloads files when they are needed. plumb switches that off, because it does not
+use the network. If something is missing, the run ends with exit code 2 and the
+message says how to get it.
 
-Binary releases are not published yet; build from source for now.
+To see whether new tests catch the bug, run
+`plumb prove --base origin/main` in a job **without secrets**: it runs the code of
+the pull request.
 
 ## Using it with agents
 
@@ -583,6 +633,8 @@ cargo test --locked
 
 CI runs the same three commands on Linux, macOS and Windows for every push and
 pull request.
+CI also runs `action/test.sh`, which tests the scripts of the
+GitHub Action with a stand-in for GitHub: `cargo build && bash action/test.sh`.
 
 `tests/e2e.rs` and `tests/prove.rs` run the real binary against temporary git
 repositories, so `git` must be on `PATH`. The tests of `plumb prove` bring their

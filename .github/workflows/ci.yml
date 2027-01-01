@@ -50,3 +50,7 @@ jobs:
 
       - name: Test
         run: cargo test --locked
+
+      # With the program that the tests have built.
+      - name: Test the GitHub Action
+        run: bash action/test.sh

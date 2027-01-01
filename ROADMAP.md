@@ -75,7 +75,9 @@ tests on Linux, macOS and Windows.
 - ~~Waivers: time-boxed, with a reason and a named approver, recorded in the
   evidence~~ done (`[[waiver]]` in the policy).
 - Signed evidence (in-toto / DSSE attestation) and a `verify` command.
-- SARIF output and a Markdown PR summary.
+- ~~A Markdown summary for pull requests~~ done (`--format markdown` and the
+  GitHub Action in `action.yml`).
+- SARIF output.
 - Published JSON Schema; evidence schema v1 frozen.
 - Retention and audit guidance, agreed with a compliance function.
 
