@@ -277,7 +277,8 @@ Known mistakes. These tests are weaker, and plumb does not see it:
   exception that is caught and ignored;
 - rows of data were removed from a test that still has others;
 - the test is skipped in `[SetUp]`, in a constructor or in a method that it
-  calls, or its class has lost `[TestClass]`;
+  calls, its class has lost `[TestClass]`, or `[Ignore]` is on a part of a
+  `partial` class in another file;
 - assertions were removed from a helper in another file;
 - the attribute of the tests has a name of its own, such as `[Scenario]`.
 

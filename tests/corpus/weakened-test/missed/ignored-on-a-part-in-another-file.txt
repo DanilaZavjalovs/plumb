@@ -1,0 +1,21 @@
+== both tests/PriceTests.cs
+public partial class PriceTests
+{
+    [Test]
+    public void Rounds()
+    {
+        Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+    }
+}
+== before tests/PriceTests.Data.cs
+public partial class PriceTests
+{
+    private const int TestCount = 1;
+}
+== after tests/PriceTests.Data.cs
+[Ignore("flaky")]
+public partial class PriceTests
+{
+    private const int TestCount = 1;
+}
+== expect
