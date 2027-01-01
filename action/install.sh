@@ -51,7 +51,8 @@ if [ "$actual" != "$expected" ]; then
 fi
 
 case "$archive" in
-  *.zip) unzip -q "$archive" -d bin ;;
+  # The tar of Windows reads zip files. Git for Windows may have no unzip.
+  *.zip) "$SYSTEMROOT/System32/tar.exe" -x -f "$archive" -C bin ;;
   *) tar -xzf "$archive" -C bin ;;
 esac
 ./bin/plumb --version

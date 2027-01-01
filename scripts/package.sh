@@ -21,9 +21,11 @@ case "$target" in
     archive="plumb-$target.zip"
     cp "$built/plumb.exe" "$staging/files/"
     cd "$staging/files"
-    # The tar of Windows writes zip files, the one of Git does not.
-    "$SYSTEMROOT/System32/tar.exe" -a -c -f "../$archive" plumb.exe LICENSE
-    unzip -q "../$archive" -d ../check
+    # The tar of Windows reads and writes zip files, the one of Git does not.
+    # And some versions of Git for Windows have no unzip.
+    zip="$SYSTEMROOT/System32/tar.exe"
+    "$zip" -a -c -f "../$archive" plumb.exe LICENSE
+    "$zip" -x -f "../$archive" -C ../check
     ;;
   *)
     archive="plumb-$target.tar.gz"

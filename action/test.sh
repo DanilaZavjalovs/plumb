@@ -8,6 +8,10 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 failures=0
+# On GitHub, what failed is shown at the top of the run, not only in the log.
+mark=''
+if [ -n "${GITHUB_ACTIONS:-}" ]; then mark='::error::'; fi
+trap 'echo "${mark}action/test.sh stopped in line $LINENO"' ERR
 
 check() { # <what> <command...>
   local what=$1
@@ -15,7 +19,7 @@ check() { # <what> <command...>
   if "$@" > /dev/null 2>&1; then
     echo "ok      $what"
   else
-    echo "FAILED  $what"
+    echo "${mark}FAILED  $what"
     failures=$((failures + 1))
   fi
 }
@@ -33,9 +37,16 @@ case "$(uname -s)-$(uname -m)" in
   MINGW*-x86_64 | MSYS*-x86_64) os=Windows arch=X64 target=x86_64-pc-windows-msvc ;;
   *) echo "no tests for $(uname -sm)" && exit 1 ;;
 esac
+# Git for Windows 2.56 came without unzip, so nothing here may need it.
+mkdir "$tmp/bin"
+printf '#!/bin/sh\necho "unzip: command not found" >&2\nexit 127\n' > "$tmp/bin/unzip"
+chmod +x "$tmp/bin/unzip"
+export PATH="$tmp/bin:$PATH"
+
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$root/Cargo.toml" | head -n 1)
 release="$tmp/releases/v$version"
-archive=$(basename "$("$root/scripts/package.sh" "$target" "$root/target/debug" "$release" | tail -n 1)")
+packaged=$("$root/scripts/package.sh" "$target" "$root/target/debug" "$release")
+archive=$(basename "$(tail -n 1 <<< "$packaged")")
 sha256() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi; }
 (cd "$release" && sha256 "$archive" > SHA256SUMS)
 
@@ -58,7 +69,7 @@ mkdir -p "$RUNNER_TEMP"
 
 # The comments of the pull request are the files of a folder: <id>.<author>
 comments="$tmp/comments"
-mkdir "$comments" "$tmp/bin"
+mkdir "$comments"
 export COMMENTS="$comments" CALLS="$tmp/calls"
 cat > "$tmp/bin/gh" <<'GH'
 #!/usr/bin/env bash
@@ -100,7 +111,6 @@ case "$method $path" in
 esac
 GH
 chmod +x "$tmp/bin/gh"
-export PATH="$tmp/bin:$PATH"
 
 install() { bash "$root/action/install.sh"; }
 
