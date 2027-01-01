@@ -1,0 +1,25 @@
+== before tests/PriceTests.cs
+[TestClass]
+public class PriceTests
+{
+    [TestMethod]
+    [DataRow(1)]
+    public async Task Rounds(int value)
+    {
+        Assert.AreEqual(value, await Price.RoundAsync(value));
+    }
+}
+== after tests/PriceTests.cs
+[TestClass]
+public class PriceTests
+{
+    [TestMethod]
+    [Ignore]
+    [DataRow(1)]
+    public async Task Rounds(int value)
+    {
+        Assert.AreEqual(value, await Price.RoundAsync(value));
+    }
+}
+== expect
+error weakened-test.skipped tests/PriceTests.cs:5 | PriceTests.Rounds

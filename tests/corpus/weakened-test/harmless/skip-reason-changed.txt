@@ -1,0 +1,14 @@
+It did not run before either.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact(Skip = "flaky")]
+    public void Rounds() => Assert.Equal(3, Price.Round(2.5m));
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact(Skip = "flaky, see #42", DisplayName = "Rounds")]
+    public void Rounds() => Assert.Equal(3, Price.Round(2.5m));
+}
+== expect

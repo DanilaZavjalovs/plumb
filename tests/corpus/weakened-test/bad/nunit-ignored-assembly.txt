@@ -1,0 +1,22 @@
+NUnit: one line in another file skips every test of the project.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Test]
+    public void Rounds() => Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+}
+== both tests/PriceTests.csproj
+<Project Sdk="Microsoft.NET.Sdk" />
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Test]
+    public void Rounds() => Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+}
+== before tests/AssemblyInfo.cs
+[assembly: NUnit.Framework.Parallelizable]
+== after tests/AssemblyInfo.cs
+[assembly: NUnit.Framework.Parallelizable]
+[assembly: NUnit.Framework.Ignore("for now")]
+== expect
+error weakened-test.skipped tests/AssemblyInfo.cs:2 | assembly

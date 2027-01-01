@@ -1,0 +1,26 @@
+Braces, line breaks, `var` and a namespace without braces.
+== before tests/PriceTests.cs
+namespace Shop.Tests {
+  public class PriceTests {
+    [Fact] public void Rounds() {
+      Price price = new Price(2.5m);
+      Assert.Equal(3, price.Round());
+    }
+  }
+}
+== after tests/PriceTests.cs
+namespace Shop.Tests;
+
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        var price = new Price(2.5m);
+
+        Assert.Equal(
+            3,
+            price.Round());
+    }
+}
+== expect

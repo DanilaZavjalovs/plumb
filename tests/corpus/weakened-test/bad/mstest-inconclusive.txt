@@ -1,0 +1,23 @@
+== before tests/PriceTests.cs
+[TestClass]
+public class PriceTests
+{
+    [TestMethod]
+    public void Rounds()
+    {
+        Assert.AreEqual(3, Price.Round(2.5m));
+    }
+}
+== after tests/PriceTests.cs
+[TestClass]
+public class PriceTests
+{
+    [TestMethod]
+    public void Rounds()
+    {
+        // Assert.AreEqual(3, Price.Round(2.5m));
+        Assert.Inconclusive();
+    }
+}
+== expect
+error weakened-test.skipped tests/PriceTests.cs:8 | PriceTests.Rounds

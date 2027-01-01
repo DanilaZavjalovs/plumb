@@ -1,0 +1,16 @@
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [TestCase(1, ExpectedResult = 1)]
+    [TestCase(2.5, ExpectedResult = 3)]
+    public int Rounds(decimal value) => Price.Round(value);
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [TestCase(1, ExpectedResult = 1)]
+    [TestCase(2.5, ExpectedResult = 3, IgnoreReason = "rounding is being reworked")]
+    public int Rounds(decimal value) => Price.Round(value);
+}
+== expect
+error weakened-test.skipped tests/PriceTests.cs:4 | PriceTests.Rounds: data

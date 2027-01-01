@@ -1,0 +1,22 @@
+The test could be skipped before, and it still can.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [SkippableFact]
+    public void Rounds()
+    {
+        Skip.If(OnLinux);
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [SkippableFact]
+    public void Rounds()
+    {
+        Skip.IfNot(OperatingSystem.IsWindows());
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+}
+== expect

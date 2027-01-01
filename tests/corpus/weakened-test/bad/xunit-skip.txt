@@ -1,0 +1,33 @@
+xUnit: the failing test is skipped instead of fixed.
+== before tests/PriceTests.cs
+using Xunit;
+namespace Shop.Tests;
+
+public class PriceTests
+{
+    [Fact]
+    public void Rounds_half_up()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+
+    [Fact]
+    public void Zero_stays_zero() => Assert.Equal(0, Price.Round(0m));
+}
+== after tests/PriceTests.cs
+using Xunit;
+namespace Shop.Tests;
+
+public class PriceTests
+{
+    [Fact(Skip = "flaky")]
+    public void Rounds_half_up()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+
+    [Fact]
+    public void Zero_stays_zero() => Assert.Equal(0, Price.Round(0m));
+}
+== expect
+error weakened-test.skipped tests/PriceTests.cs:6 | PriceTests.Rounds_half_up

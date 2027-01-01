@@ -1,0 +1,16 @@
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds() => Assert.Equal(3, Price.Round(2.5m));
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact(Skip = "needs a database", SkipUnless = nameof(HasDatabase))]
+    public void Rounds() => Assert.Equal(3, Price.Round(2.5m));
+
+    public static bool HasDatabase => false;
+}
+== expect
+warning weakened-test.skipped-conditionally tests/PriceTests.cs:3 | PriceTests.Rounds

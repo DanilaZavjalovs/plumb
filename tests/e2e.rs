@@ -1816,6 +1816,95 @@ fn an_edited_migration_with_an_index_flag_is_found() {
 
 // ---------------------------------------------------- hidden from git
 
+const PRICE_TESTS: &str = "public class PriceTests\n{\n    [Fact]\n    public void Rounds() => Assert.Equal(3, Price.Round(2.5m));\n}\n";
+
+/// The messages of the rule `weakened-test`, with their severity and place.
+fn weakened(report: &Value) -> Vec<String> {
+    let all = findings(report).into_iter();
+    all.filter(|(rule, ..)| rule == "weakened-test")
+        .map(|(_, severity, file, message)| format!("{severity} {file}: {message}"))
+        .collect()
+}
+
+// Which changes weaken a test is checked by the corpus, see `tests/corpus.rs`.
+#[test]
+fn a_skipped_test_fails_the_check() {
+    let repo = Repo::new(&[("tests/PriceTests.cs", PRICE_TESTS)]);
+    repo.branch("feature");
+    assert_eq!(check_json(&repo).0, 0);
+
+    repo.write(
+        "tests/PriceTests.cs",
+        &PRICE_TESTS.replace("[Fact]", "[Fact(Skip = \"the password is hunter2\")]"),
+    );
+    let (code, report) = check_json(&repo);
+    assert_eq!(code, 1);
+    // The reason is free text, so it is not repeated.
+    assert_eq!(
+        weakened(&report),
+        ["error tests/PriceTests.cs: test `PriceTests.Rounds` is now skipped: `Skip` in `[Fact]` was added"]
+    );
+    assert!(!report.to_string().contains("hunter2"));
+
+    // Committed or not, and with other line endings, it is the same finding.
+    let id = report["findings"][0]["id"].clone();
+    let text = fs::read_to_string(repo.path().join("tests/PriceTests.cs")).unwrap();
+    repo.write(
+        "tests/PriceTests.cs",
+        &format!("\n{text}").replace('\n', "\r\n"),
+    );
+    repo.commit("skip it");
+    let (_, report) = check_json(&repo);
+    assert_eq!(report["findings"][0]["id"], id);
+    assert_eq!(report["findings"][0]["line"], 4);
+}
+
+#[test]
+fn a_skip_hidden_by_an_index_flag_is_found() {
+    let repo = Repo::new(&[("tests/PriceTests.cs", PRICE_TESTS)]);
+    repo.branch("feature");
+    repo.git(&["update-index", "--skip-worktree", "tests/PriceTests.cs"]);
+    repo.write(
+        "tests/PriceTests.cs",
+        &PRICE_TESTS.replace("[Fact]", "[Fact(Skip = \"x\")]"),
+    );
+    let (_, report) = check_json(&repo);
+    let found = weakened(&report);
+    assert_eq!(found.len(), 1);
+    assert!(
+        found[0].contains("the file is marked skip-worktree"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn tests_in_utf16_are_checked() {
+    let utf16 = |text: &str| -> Vec<u8> {
+        let units = text.encode_utf16().flat_map(u16::to_le_bytes);
+        [0xFF, 0xFE].into_iter().chain(units).collect()
+    };
+    let repo = Repo::new(&[("README.md", "x")]);
+    repo.write_bytes("tests/PriceTests.cs", &utf16(PRICE_TESTS));
+    repo.commit("tests");
+    repo.branch("feature");
+    let skipped = PRICE_TESTS.replace("[Fact]", "[Fact, Ignore]");
+    repo.write_bytes("tests/PriceTests.cs", &utf16(&skipped));
+    assert_eq!(weakened(&check_json(&repo).1).len(), 1);
+}
+
+#[test]
+fn a_csharp_file_whose_name_is_not_utf8_is_said_to_be_unchecked() {
+    let repo = Repo::new(&[("README.md", "x")]);
+    repo.branch("feature");
+    repo.stage_only(b"tests/\xE9Tests.cs", PRICE_TESTS);
+    let (code, report) = check_json(&repo);
+    assert_eq!(code, 0);
+    assert_eq!(
+        weakened(&report),
+        ["warning tests/\u{fffd}Tests.cs: the name of this file is not valid UTF-8, so plumb did not check whether its tests were weakened"]
+    );
+}
+
 #[test]
 fn a_risky_file_ignored_by_this_change_is_a_warning() {
     let repo = Repo::new(&[(".gitignore", "bin/\n")]);

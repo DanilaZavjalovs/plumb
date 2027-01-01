@@ -1,0 +1,36 @@
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Test]
+    public void Rounds()
+    {
+        Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+    }
+
+    [Test]
+    public void Zero()
+    {
+        Assert.That(Price.Round(0), Is.EqualTo(0));
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Test]
+    public void Rounds()
+    {
+        if (Environment.GetEnvironmentVariable("CI") != null)
+            Assert.Ignore();
+        Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+    }
+
+    [Test]
+    public void Zero()
+    {
+        if (Price.Round(0) == 0) return;
+        Assert.Inconclusive();
+    }
+}
+== expect
+warning weakened-test.skipped-conditionally tests/PriceTests.cs:7 | PriceTests.Rounds
+warning weakened-test.skipped-conditionally tests/PriceTests.cs:15 | PriceTests.Zero
