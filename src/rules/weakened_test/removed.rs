@@ -21,17 +21,19 @@ enum Fate {
     WithCode(String),
 }
 
-/// One finding for each file and fate.
+/// One finding for each file and fate. With each test comes the new one that
+/// may be the same, if there is one.
 pub fn removed<'a>(
-    lost: impl Iterator<Item = Place<'a>>,
+    lost: impl Iterator<Item = (Place<'a>, Option<Place<'a>>)>,
     gained: &mut Gained,
     sides: &Sides,
 ) -> Result<Vec<Finding>> {
-    let mut all: BTreeMap<(&str, Fate), Vec<&Test>> = BTreeMap::new();
+    type Lost<'a> = (&'a Test, Option<&'a Test>);
+    let mut all: BTreeMap<(&str, Fate), Vec<Lost>> = BTreeMap::new();
     let mut unsure = Vec::new();
     // First those that are found for certain, so that the rest cannot use up
     // the rows of data that belong to them.
-    for place in lost {
+    for (place, instead) in lost {
         // A skipped test did not run anyway, and in a file that could not be
         // parsed the test may still be there. That was said already.
         let silent = place.test.off.is_some()
@@ -40,10 +42,10 @@ pub fn removed<'a>(
             || sides.is_there(place)
             || gained.absorbs(place);
         if !silent {
-            unsure.push(place);
+            unsure.push((place, instead.map(|now| now.test)));
         }
     }
-    for place in unsure {
+    for (place, instead) in unsure {
         let is_method = sides.method(place).is_some();
         let fate = match sides.gone()?.used_by(&place.test.words, place.test) {
             _ if is_method => Fate::NotATest,
@@ -51,9 +53,12 @@ pub fn removed<'a>(
             None if gained.may_absorb(place) => Fate::MaybeMerged,
             None => Fate::Gone,
         };
-        all.entry((place.path, fate)).or_default().push(place.test);
+        let same = all.entry((place.path, fate)).or_default();
+        same.push((place.test, instead));
     }
-    let report = |((path, fate), tests): ((&str, Fate), Vec<&Test>)| {
+    let report = |((path, fate), lost): ((&str, Fate), Vec<Lost>)| {
+        let (tests, instead): (Vec<&Test>, Vec<Option<&Test>>) = lost.into_iter().unzip();
+        let instead: Vec<&Test> = instead.into_iter().flatten().collect();
         let line = match fate {
             Fate::NotATest => {
                 let lines = tests.iter().map(|test| sides.method(Place { path, test }));
@@ -61,20 +66,43 @@ pub fn removed<'a>(
             }
             _ => None,
         };
-        describe(path, &fate, line, &tests)
+        describe(path, &fate, line, &tests, &instead)
     };
     Ok(all.into_iter().map(report).collect())
 }
 
-fn describe(path: &str, fate: &Fate, line: Option<u32>, tests: &[&Test]) -> Finding {
-    let names: Vec<String> = tests.iter().map(|t| shown(&t.full_name())).collect();
+fn describe(
+    path: &str,
+    fate: &Fate,
+    line: Option<u32>,
+    tests: &[&Test],
+    instead: &[&Test],
+) -> Finding {
+    let all_names =
+        |tests: &[&Test]| -> Vec<String> { tests.iter().map(|t| shown(&t.full_name())).collect() };
+    let (names, instead) = (all_names(tests), all_names(instead));
     let (one, shown_names) = (names.len() == 1, list(&names));
     let was_removed = match one {
         true => format!("test {shown_names} was removed"),
         false => format!("{} tests were removed: {shown_names}", names.len()),
     };
     let (severity, message) = match fate {
-        Fate::Gone => (Severity::Warning, was_removed),
+        Fate::Gone if instead.is_empty() => (Severity::Warning, was_removed),
+        Fate::Gone if one => (
+            Severity::Warning,
+            format!(
+                "test {shown_names} was removed, or rewritten as {}, which is new at the same place and partly the same",
+                list(&instead)
+            ),
+        ),
+        Fate::Gone => (
+            Severity::Warning,
+            format!(
+                "{} tests were removed or rewritten: {shown_names}. New at the same places and partly the same: {}",
+                names.len(),
+                list(&instead)
+            ),
+        ),
         Fate::NotATest if one => (
             Severity::Warning,
             format!("{shown_names} is no longer marked as a test, so it does not run"),

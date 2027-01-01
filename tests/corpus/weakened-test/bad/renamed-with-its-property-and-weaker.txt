@@ -1,0 +1,36 @@
+As in `harmless/renamed-with-its-property`, but the new test checks less.
+== before src/Store.cs
+public class TaskStore
+{
+    public long? DefaultTtlMs { get; set; }
+}
+== before tests/StoreTests.cs
+public class StoreTests
+{
+    [Fact]
+    public async Task Create_UsesDefaultTtl()
+    {
+        var store = new TaskStore { DefaultTtlMs = 30000 };
+        var result = await store.CreateAsync(Token);
+        Assert.NotNull(result);
+        Assert.Equal(30000, result.Lifetime);
+    }
+}
+== after src/Store.cs
+public class TaskStore
+{
+    public TimeSpan? DefaultTimeToLive { get; set; }
+}
+== after tests/StoreTests.cs
+public class StoreTests
+{
+    [Fact]
+    public async Task Create_UsesDefaultTimeToLive()
+    {
+        var store = new TaskStore { DefaultTimeToLive = TimeSpan.FromSeconds(30) };
+        var result = await store.CreateAsync(Token);
+        Assert.NotNull(result);
+    }
+}
+== expect
+info weakened-test.fewer-assertions tests/StoreTests.cs:4 | StoreTests.Create_UsesDefaultTimeToLive

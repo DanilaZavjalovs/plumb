@@ -2015,6 +2015,44 @@ fn messages_about_removed_tests_say_what_is_known() {
     assert_eq!(weakened(&check_json(&repo).1), weakened(&report));
 }
 
+/// Less than three quarters of these tests are the same, so plumb cannot know
+/// whether they were rewritten or replaced. It must not say that they are gone.
+#[test]
+fn a_test_that_may_be_rewritten_is_not_called_removed() {
+    let test = |name: &str, body: &str| {
+        format!("[Fact] public void {name}() {{ var sut = new Price(2); {body} }}\n")
+    };
+    let kept = |name: &str| format!("[Fact] public void {name}() => Assert.Empty(Basket.All);\n");
+    let class = |tests: &[String]| format!("public class T {{\n{}}}\n", tests.concat());
+    let (old, new) = (
+        "Assert.Equal(1, sut.Cents);",
+        "Assert.Equal(1, sut.Tax.Of(Rate.Low));",
+    );
+    let before = [test("A", old), kept("K"), test("B", old), kept("L")];
+    let repo = Repo::new(&[
+        ("one.cs", &class(&before[..2])),
+        ("two.cs", &class(&before)),
+        ("elsewhere.cs", &class(&before[..2])),
+    ]);
+    repo.branch("feature");
+    repo.write("one.cs", &class(&[test("X", new), kept("K")]));
+    let after = [test("X", new), kept("K"), test("Y", new), kept("L")];
+    repo.write("two.cs", &class(&after));
+    repo.write("elsewhere.cs", &class(&[kept("K"), test("X", new)]));
+    let (code, report) = check_json(&repo);
+    assert_eq!(code, 0);
+    assert_eq!(
+        weakened(&report),
+        [
+            "warning elsewhere.cs: test `T.A` was removed",
+            "warning one.cs: test `T.A` was removed, or rewritten as `T.X`, which is new at the same place and partly the same",
+            "warning two.cs: 2 tests were removed or rewritten: `T.A`, `T.B`. New at the same places and partly the same: `T.X`, `T.Y`",
+        ]
+    );
+    // The id depends on the old names only, so that labels stay valid.
+    assert_eq!(report["findings"][1]["subject"], "T.A");
+}
+
 #[test]
 fn messages_about_compiler_branches_say_what_is_known() {
     let test = |name: &str| format!("public void {name}() => Assert.Null(new {name}X(1));");

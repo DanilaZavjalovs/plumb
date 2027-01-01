@@ -2,6 +2,7 @@
 //! moved or renamed.
 
 use super::csharp::Test;
+use anyhow::Result;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// A test and the file it is in.
@@ -15,7 +16,8 @@ pub struct Place<'a> {
 /// this part of their words is the same.
 const SAME_BODY: f64 = 0.75;
 
-/// The same for a test that has kept its name but not its file or class.
+/// The same for a test that has kept its name but not its file or class, and
+/// for one that has kept only its place.
 const SAME_NAME: f64 = 0.5;
 
 pub struct Pairs<'a> {
@@ -24,6 +26,31 @@ pub struct Pairs<'a> {
     pub now: Vec<Option<Place<'a>>>,
     /// The tests that were not there before.
     pub new: Vec<Place<'a>>,
+    /// For each old test without a successor the new one that stands at its
+    /// place and is partly the same. It may be the old one, rewritten under
+    /// another name.
+    pub instead: Vec<Option<Place<'a>>>,
+}
+
+impl<'a> Pairs<'a> {
+    /// Takes the test at the same place for the old one where there is a
+    /// reason to rewrite it.
+    pub fn take_rewritten(
+        &mut self,
+        old: &[Place<'a>],
+        has_reason: impl Fn(Place<'a>) -> Result<bool>,
+    ) -> Result<()> {
+        for (i, place) in old.iter().enumerate() {
+            let Some(now) = self.instead[i] else {
+                continue;
+            };
+            if has_reason(*place)? {
+                self.now[i] = self.instead[i].take();
+                self.new.retain(|new| !std::ptr::eq(new.test, now.test));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Looks up each old test among the new ones.
@@ -96,10 +123,91 @@ pub fn pair<'a>(old: &[Place<'a>], new: &[Place<'a>]) -> Pairs<'a> {
         }
     }
     choose(candidates, &mut pairs, &mut free);
-    Pairs {
-        now: pairs.into_iter().map(|at| at.map(|at| new[at])).collect(),
-        new: free.into_iter().map(|at| new[at]).collect(),
+
+    let mut instead = vec![None; old.len()];
+    let mut candidates = Vec::new();
+    for (lost, found) in same_gaps(old, new, &pairs, &free) {
+        let index = Index::new(found.iter().map(|at| (*at, &new[*at].test.words[..])));
+        for i in lost {
+            for at in index.similar(&old[i].test.words, SAME_NAME) {
+                candidates.extend(rate(old, new, i, at, SAME_NAME));
+            }
+        }
     }
+    choose(candidates, &mut instead, &mut free.clone());
+    let places = |all: Vec<Option<usize>>| all.into_iter().map(|at| at.map(|at| new[at])).collect();
+    Pairs {
+        now: places(pairs),
+        new: free.into_iter().map(|at| new[at]).collect(),
+        instead: places(instead),
+    }
+}
+
+/// The old tests without a successor and the new tests that are between the
+/// same two tests of a class.
+fn same_gaps(
+    old: &[Place],
+    new: &[Place],
+    pairs: &[Option<usize>],
+    free: &BTreeSet<usize>,
+) -> Vec<(Vec<usize>, Vec<usize>)> {
+    // What is known in a class, in the order of the text: a test that is there
+    // before and after the change, by its number in `new`, or one that is not.
+    type Known = Result<usize, usize>;
+    fn classes<'a>(
+        all: &[Place<'a>],
+        known: impl Fn(usize) -> Option<Known>,
+    ) -> BTreeMap<(&'a str, &'a str), Vec<Known>> {
+        let mut classes: BTreeMap<_, Vec<(u32, Known)>> = BTreeMap::new();
+        for (i, Place { path, test }) in all.iter().enumerate() {
+            let class = classes.entry((*path, test.class.as_str())).or_default();
+            class.extend(known(i).map(|known| (test.line, known)));
+        }
+        let sorted = classes.into_iter().map(|(class, mut tests)| {
+            tests.sort_by_key(|(line, _)| *line);
+            (class, tests.into_iter().map(|(_, known)| known).collect())
+        });
+        sorted.collect()
+    }
+    /// The tests without a counterpart, by the ones before and after them.
+    fn gaps(tests: &[Known]) -> BTreeMap<(Option<usize>, Option<usize>), Vec<usize>> {
+        let mut gaps = BTreeMap::new();
+        let mut before = None;
+        let mut here = Vec::new();
+        for test in tests.iter().map(Some).chain([None]) {
+            if let Some(Err(alone)) = test {
+                here.push(*alone);
+                continue;
+            }
+            let after = test.and_then(|test| test.ok());
+            gaps.insert((before, after), std::mem::take(&mut here));
+            before = after;
+        }
+        gaps
+    }
+    let is_same_class = |a: &Place, b: &Place| a.path == b.path && a.test.class == b.test.class;
+    let before = classes(old, |i| match pairs[i] {
+        // One that was moved to another class says nothing about this place.
+        Some(at) => is_same_class(&old[i], &new[at]).then_some(Ok(at)),
+        None => Some(Err(i)),
+    });
+    let after = classes(new, |at| {
+        Some(if free.contains(&at) { Err(at) } else { Ok(at) })
+    });
+    let mut same = Vec::new();
+    for (class, tests) in &before {
+        let Some(now) = after.get(class) else {
+            continue;
+        };
+        let mut now = gaps(now);
+        for (gap, lost) in gaps(tests) {
+            let found = now.remove(&gap).unwrap_or_default();
+            if !lost.is_empty() && !found.is_empty() {
+                same.push((lost, found));
+            }
+        }
+    }
+    same
 }
 
 /// The tests that each word is in. Without it, replacing some thousand tests

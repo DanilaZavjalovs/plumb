@@ -41,7 +41,16 @@ impl Rule for WeakenedTests {
 
         let old = places(&sides.old);
         let new = places(&sides.new);
-        let pairs = pair(&old, &new);
+        let mut pairs = pair(&old, &new);
+        // What the test is about has another name now, or is gone.
+        pairs.take_rewritten(&old, |place| {
+            let is_test = sides.method(place).is_none();
+            Ok(is_test
+                && sides
+                    .gone()?
+                    .used_by(&place.test.words, place.test)
+                    .is_some())
+        })?;
         let mut gained = Gained::new(&old, &pairs);
         let mut checks = Comparison::new(&sides);
         // Said once for a class, not for each of its tests.
@@ -64,8 +73,9 @@ impl Rule for WeakenedTests {
             out.push(skipped_class(path, class, skip, always, tests));
         }
         out.extend(checks.findings());
-        let lost = old.iter().zip(&pairs.now).filter(|(_, now)| now.is_none());
-        out.extend(removed(lost.map(|(p, _)| *p), &mut gained, &sides)?);
+        let lost = (0..old.len()).filter(|i| pairs.now[*i].is_none());
+        let lost = lost.map(|i| (old[i], pairs.instead[i]));
+        out.extend(removed(lost, &mut gained, &sides)?);
         Ok(out)
     }
 }

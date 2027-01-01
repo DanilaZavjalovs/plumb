@@ -354,7 +354,12 @@ Not reported: tests that were moved, renamed or split; assertions that were
 moved into a method or another test, or rewritten with another library; tests
 that became rows of a `[Theory]` or `[TestCase]` with much the same body; and
 whatever happens to a test that was skipped before. If plumb cannot tell whether
-a test was merged or dropped, it is a warning that says so.
+a test was merged, rewritten or dropped, it is a warning that says so.
+
+A test with a new name is the same one if three quarters of it are the same. Half
+is enough if the new test is at the same place, between the same two tests, and
+the old one used something that this change removes from the code: then a
+property was renamed, and its test with it.
 
 Known mistakes. These tests are weaker, and plumb does not see it:
 
@@ -376,7 +381,8 @@ And these are fine, and plumb reports them anyway:
 - a test was removed for a good reason that is not in the code, for example
   because another test covers the same. That is the most common case;
 - a test was rewritten and renamed at the same time, so that less than three
-  quarters of it are the same: it counts as removed;
+  quarters of it are the same. If it is still at the same place and half of it is
+  the same, the warning names the new test;
 - several assertions became one that checks as much, such as
   `BeEquivalentTo()` (info).
 
