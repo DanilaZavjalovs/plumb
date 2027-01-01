@@ -94,8 +94,11 @@ case "$method $path" in
       [ -e "$file" ] || continue
       name=$(basename "$file")
       if command -v jq > /dev/null; then
-        jq -n --arg id "${name%%.*}" --arg login "${name#*.}" --rawfile body "$file" \
-          '[{id: ($id | tonumber), user: {login: $login}, body: $body}]' | jq -r "$filter" | tr -d '\r'
+        # The file is the input, because Git Bash does not translate a path with
+        # brackets in it for a program of Windows.
+        jq -Rs --arg id "${name%%.*}" --arg login "${name#*.}" \
+          '[{id: ($id | tonumber), user: {login: $login}, body: .}]' < "$file" |
+          jq -r "$filter" | tr -d '\r'
       elif [ "${name#*.}" = "github-actions[bot]" ] && [ "$(head -n 1 "$file")" = "<!-- plumb-check -->" ]; then
         echo "${name%%.*}"
       fi

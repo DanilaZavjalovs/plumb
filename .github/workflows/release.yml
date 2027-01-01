@@ -13,6 +13,8 @@ on:
     paths:
       - ".github/workflows/release.yml"
       - "scripts/package.sh"
+      # It installs the archives that are built here.
+      - "action/**"
       - "Cargo.toml"
       - "Cargo.lock"
 
