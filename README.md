@@ -233,6 +233,7 @@ Some changes never appear in `git status` or in a review. plumb looks for them:
 | a `risky-file` is ignored by an older or a personal rule | info: it may have been there for months, and plumb cannot tell |
 | a file is marked `assume-unchanged` or `skip-worktree` and differs from what git has | every rule checks it like any other change, and the message names the mark |
 | a sparse checkout leaves a changed file out of the working tree | the version in the index is checked |
+| `core.fsmonitor` names a command that tells git which files have changed | the command is not run, and git compares every file itself |
 | a new folder is a git repository of its own, or a submodule has changed, even with `ignore = all` in `.gitmodules` | warning: what is in it was not checked |
 | an ignored folder is a git repository of its own | info: what is in it was not checked |
 

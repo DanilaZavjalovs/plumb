@@ -51,8 +51,7 @@ impl<'a> Workspace<'a> {
     fn git(&self, args: &[&str]) -> Result<()> {
         // `git worktree add` runs the hook `post-checkout`, which is code.
         let hooks = format!("core.hooksPath={}", self.folder.join("no-hooks").display());
-        let options = ["-c", &hooks, "-c", "core.fsmonitor=false"];
-        let mut cmd = git(Some(self.root), &[&options, args].concat());
+        let mut cmd = git(Some(self.root), &[&["-c", &hooks], args].concat());
         // In a git hook this names the user's index, and `worktree add` would
         // write to it.
         cmd.env_remove("GIT_INDEX_FILE");

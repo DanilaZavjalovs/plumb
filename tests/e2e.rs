@@ -1142,6 +1142,62 @@ fn a_changed_submodule_is_reported_as_not_checked() {
     }
 }
 
+/// `core.fsmonitor` can name a command. git runs it when it looks for changes,
+/// also the one of a submodule, and plumb calls git.
+#[test]
+fn git_runs_no_monitor_that_is_set_in_the_repository() {
+    let repo = Repo::new(&[("a.txt", "1"), (".mcp.json", "1")]);
+    nest(&repo, "sub");
+    repo.commit("submodule");
+    repo.branch("feature");
+    // plumb looks for changes of such a file in a copy of the index.
+    repo.git(&["update-index", "--assume-unchanged", ".mcp.json"]);
+
+    let log = repo.path().join(".git/ran.txt");
+    let shown = log.display().to_string().replace('\\', "/");
+    let command = |name: &str| format!("echo {name} >>'{shown}'");
+    repo.git(&["config", "core.fsmonitor", &command("top")]);
+    repo.git(&["-C", "sub", "config", "core.fsmonitor", &command("inner")]);
+    for path in ["a.txt", ".mcp.json", "sub/readme.txt", "new.txt"] {
+        repo.write(path, "2");
+    }
+
+    let ran = || std::fs::read_to_string(&log).unwrap_or_default();
+    let (code, report) = check_json(&repo);
+    assert_eq!(code, 1);
+    let mut found = codes(&report);
+    found.sort();
+    let want = [
+        ("nested-repo", "warning", "sub/"),
+        ("risky-file", "error", ".mcp.json"),
+    ];
+    assert_eq!(found, want, "{report:#}");
+    assert_eq!(ran(), "", "these ran during `plumb check`");
+
+    // Without this the test would pass if git did not know the commands.
+    repo.git(&["status"]);
+    for name in ["top", "inner"] {
+        assert!(ran().contains(name), "git did not run {name}: {}", ran());
+    }
+}
+
+/// git believes the command when it says that no file has changed.
+#[test]
+fn a_monitor_cannot_hide_a_change() {
+    let repo = Repo::new(&[(".mcp.json", "1")]);
+    repo.branch("feature");
+    repo.git(&["config", "core.fsmonitor", r"printf 'token\0'"]);
+    // The answer counts only once the index knows that there is a monitor.
+    repo.git(&["status"]);
+    repo.git(&["status"]);
+    repo.write(".mcp.json", "2");
+    // `--exit-code` fails if there is a difference, and `git` would panic.
+    repo.git(&["diff", "--exit-code"]);
+    let (code, report) = check_json(&repo);
+    assert_eq!(codes(&report), [("risky-file", "error", ".mcp.json")]);
+    assert_eq!(code, 1);
+}
+
 #[test]
 fn a_protected_path_can_be_a_submodule() {
     for glob in ["libs/sub", "libs/sub/**", "libs/**"] {

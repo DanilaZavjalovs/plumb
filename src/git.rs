@@ -154,6 +154,12 @@ pub const NO_GIT: &str = "failed to run `git` (is it installed and on PATH?)";
 pub fn git(dir: Option<&Path>, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
     cmd.args(["-c", "core.quotePath=false"]);
+    // This setting can name a command that git asks which files have changed.
+    // plumb runs no code of the project, and the command could hide a change.
+    // git hands the value on to the git that looks into a submodule. Before
+    // 2.36 `false` was the name of a command too; an empty value has always
+    // meant "none".
+    cmd.args(["-c", "core.fsmonitor="]);
     // In a partial clone git downloads objects when it needs them. plumb must
     // not use the network, and a missing object must be an error. The first
     // variable is known to git 2.45.0 and to the fixes 2.39.4, 2.43.4 and
