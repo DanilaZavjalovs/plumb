@@ -1,47 +1,84 @@
 # plumb
 
-**Deterministic checks for changes made by AI coding agents.**
-One binary. No LLM. No network. An evidence record on every run.
+**AI agents write code faster than people can review it.** Among hundreds of good
+lines one is easy to miss: the test that was skipped to get a green build, the
+package that is not the one you know, the migration that was edited after it had
+run, the workflow that can now write to your repository.
 
-> **Status: pre-alpha.** Eight rules and the command `plumb prove` ship today.
-> Rule names, output fields and the policy format may still change.
+`plumb` finds these changes. This branch was meant to fix how a price is rounded:
 
-AI agents write code faster than people can review it. `plumb` inspects the
-change itself (your `git diff`, including uncommitted and untracked files) and
-reports only what it can prove: edits to files that control your build, CI,
-packages or agent permissions, and changes in areas that need a named owner.
-New and changed NuGet packages and package sources are checked too, and C# tests
-that were skipped, removed or emptied. Domain checks are next; see
-[ROADMAP.md](ROADMAP.md).
+```
+$ plumb check
+error[risky-file] .github/workflows/ci.yml  #e366fe0b
+    file modified: CI workflows run with repository secrets and permissions
+error[migration-edited] src/Migrations/20260114093000_AddOrders.cs  #8b9150d0
+    migration `20260114093000_AddOrders` is already in the base branch, but was edited: EF Core goes by the ID, so a database that already has it will not get this change. Create a new migration instead
+error[weakened-test] tests/PriceTests.cs:5  #bd49df35
+    test `PriceTests.Rounds_half_up` is now skipped: `Skip` in `[Fact]` was added
+warning[nuget-package] src/Shop.csproj:4  #c8403707
+    new package `Newtonsoft.Jsonn` 13.0.3 looks like the popular package `Newtonsoft.Json` (one letter apart): check on nuget.org that it is the one you mean, or add it to [nuget] allow
 
-Every finding comes from a rule you can read. Nothing is guessed and nothing
-leaves your machine.
+3 error(s), 1 warning(s), 0 info
+```
+
+One program. No LLM, no network, nothing leaves your machine. Every finding comes
+from a [rule you can read](#rules), and the same change always gives the same
+answer. `plumb check` only reads; it never runs code of your project.
+
+## Install
+
+> There is no release yet. Until the first one is published, build plumb yourself:
+> `cargo install --locked --git https://github.com/DanilaZavjalovs/plumb`. This
+> needs Rust, a C compiler and some minutes.
+
+**Linux and macOS**
+
+```sh
+# or aarch64-unknown-linux-musl, aarch64-apple-darwin (Apple silicon), x86_64-apple-darwin
+file=plumb-x86_64-unknown-linux-musl.tar.gz
+url=https://github.com/DanilaZavjalovs/plumb/releases/latest/download
+curl -fsSLO "$url/$file" -O "$url/SHA256SUMS"
+sha256sum --check --ignore-missing SHA256SUMS   # on macOS: shasum -a 256 instead of sha256sum
+tar -xzf "$file" plumb
+sudo mv plumb /usr/local/bin/
+```
+
+**Windows** (PowerShell)
+
+```powershell
+$file = "plumb-x86_64-pc-windows-msvc.zip"
+$url = "https://github.com/DanilaZavjalovs/plumb/releases/latest/download"
+Invoke-WebRequest "$url/$file" -OutFile $file
+Invoke-WebRequest "$url/SHA256SUMS" -OutFile SHA256SUMS
+if (-not (Select-String -Quiet "$((Get-FileHash $file).Hash)  $file" SHA256SUMS)) { throw "wrong SHA-256" }
+Expand-Archive $file "$HOME\plumb"
+# Then add the folder plumb in your home directory to PATH.
+```
+
+plumb needs `git`, and nothing else.
+
+## Start
+
+1. **Look at a change.** Run `plumb check` in a git repository. It compares your
+   working tree, with everything that is not committed yet, with the default
+   branch. Another one: `plumb check --base develop`.
+2. **Check every pull request.** Add [one small workflow](#github-actions). The
+   findings are in one comment that is kept up to date.
+3. **Let your agent see it first.** Add [the hook for Claude Code](#claude-code):
+   Claude fixes what it did by mistake before you see it.
+4. **Say what matters to you.** `plumb init` creates a `plumb.toml` for
+   [areas with an owner](#policy), approved packages, and
+   [waivers](#waivers) for findings that are fine.
+
+Not every error is a mistake. The workflow may have to change, and then plumb says
+only that somebody should look. Errors give the exit code 1, warnings do not.
 
 A second command, [`plumb prove`](#plumb-prove-does-the-new-test-catch-the-bug),
 runs your tests with and without the change and tells whether a new test really
 catches the bug.
 
-## Quick start
-
-```sh
-cargo build --release
-./target/release/plumb check --base main
-```
-
-Run it anywhere inside a git repository. `plumb` compares your working tree
-with the merge-base of `--base` and `HEAD`.
-
-```
-$ plumb check --base main
-error[risky-file] .github/workflows/ci.yml  #e366fe0b
-    file modified: CI workflows run with repository secrets and permissions
-error[protected-path] src/Pricing/Motor/Rates.cs  #61d5105a
-    file modified in a protected area (owner: Head of Pricing): Rating engine: changes affect customer premiums
-warning[risky-file] global.json  #7c16b7b4
-    file modified: pins the SDK and can pull MSBuild SDKs that run during project evaluation
-
-2 error(s), 1 warning(s), 0 info
-```
+> **Status: pre-alpha.** Names of rules, fields of the output and the format of the
+> policy may still change. What comes next is in [ROADMAP.md](ROADMAP.md).
 
 ## Options
 
@@ -150,7 +187,7 @@ Know this before you use one:
 ## Evidence
 
 `--evidence plumb-evidence.json` writes a record you can keep as a CI artifact
-(only the first of the three findings is shown here):
+(only the first of the four findings above is shown here):
 
 ```json
 {
@@ -159,7 +196,7 @@ Know this before you use one:
   "generated_at_unix": 1796000000,
   "git": { "base": "main", "merge_base": "9f2c...", "head": "4be1..." },
   "policy": { "source": "base", "sha256": "..." },
-  "summary": { "errors": 2, "warnings": 1, "info": 0, "waived": 0 },
+  "summary": { "errors": 3, "warnings": 1, "info": 0, "waived": 0 },
   "findings": [
     { "id": "e366fe0b787b", "rule": "risky-file", "code": "risky-file",
       "severity": "error", "file": ".github/workflows/ci.yml", "line": null,
@@ -687,14 +724,16 @@ sure.
 
 ### Releases
 
-1. Set the new version in `Cargo.toml`, run `cargo build` so that `Cargo.lock`
-   has it too, and merge that.
+1. Set the new version in `Cargo.toml` and in the examples above (`plumb@v...` and
+   the URL for Azure Pipelines), run `cargo build` so that `Cargo.lock` has it too,
+   and merge that.
 2. Push the tag: `git tag v0.1.0 && git push origin v0.1.0`. It must be the same
    version. `release.yml` runs all tests, builds plumb for the five systems, runs
    the tests again with each of these builds, and creates a **draft** release
    with the archives and `SHA256SUMS`.
 3. Look at the draft on GitHub and publish it. The GitHub Action of this version
-   works from then on, because it downloads these files.
+   works from then on, because it downloads these files. After the first release,
+   remove the note in [Install](#install) that there is none.
 
 `SHA256SUMS` comes from the same release as the archives. It finds a damaged
 download, but not a release that somebody has replaced. The files are not signed

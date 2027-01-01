@@ -7,7 +7,7 @@ use globset::{GlobBuilder, GlobMatcher};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::io::{ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use toml::Spanned;
 
 pub const POLICY_FILE: &str = "plumb.toml";
@@ -229,7 +229,7 @@ pub fn load(changes: &ChangeSet, explicit: Option<&Path>) -> Result<LoadedPolicy
 
 /// Creates the policy file from the template, but never touches one that is
 /// there, whatever it is.
-pub fn create(root: &Path) -> Result<PathBuf> {
+pub fn create(root: &Path) -> Result<()> {
     let path = root.join(POLICY_FILE);
     let file = std::fs::OpenOptions::new()
         .write(true)
@@ -238,12 +238,14 @@ pub fn create(root: &Path) -> Result<PathBuf> {
     match file {
         Ok(mut file) => file.write_all(TEMPLATE.as_bytes()),
         Err(e) if e.kind() == ErrorKind::AlreadyExists => {
-            bail!("{} already exists; it was not changed", path.display())
+            bail!(
+                "{POLICY_FILE} already exists in {}; it was not changed",
+                root.display()
+            )
         }
         Err(e) => Err(e),
     }
-    .with_context(|| format!("cannot write {}", path.display()))?;
-    Ok(path)
+    .with_context(|| format!("cannot write {}", path.display()))
 }
 
 /// Only the policy at the merge-base commit, for settings that say what to

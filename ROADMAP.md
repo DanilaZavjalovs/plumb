@@ -10,12 +10,15 @@ needs a reason a reviewer can read.
 
 Done: CLI skeleton, git change collection (including untracked files),
 `risky-file`, `protected-path`, `nuget-package`, `nuget-source`, `nested-repo`,
-`migration-edited`, policy read from the merge-base, evidence report, the
-feedback loop for tuning (`check --record`, `label`, `stats`), and `plumb prove`
-(do new tests fail without the change?).
+`migration-edited`, `weakened-test`, policy read from the merge-base with waivers
+and `plumb init`, evidence report, a Markdown summary, the feedback loop for
+tuning (`check --record`, `label`, `stats`), `plumb prove` (do new tests fail
+without the change?), a GitHub Action, a hook for Claude Code, and release builds
+for Linux, macOS and Windows.
 
 **Verified so far:** CI builds the code and passes all unit and end-to-end
-tests on Linux, macOS and Windows.
+tests on Linux, macOS and Windows. The GitHub Action has only been tested with a
+stand-in for GitHub: it needs a published release.
 
 ## Phase 0: make it trustworthy (1-2 weeks)
 

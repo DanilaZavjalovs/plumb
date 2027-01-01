@@ -280,12 +280,13 @@ fn check(args: CheckArgs) -> Result<ExitCode> {
 }
 
 fn init() -> Result<ExitCode> {
-    let path = policy::create(&git::repo_root()?)?;
+    let root = git::repo_root()?;
+    policy::create(&root)?;
     println!(
-        "Created {}\n\nEverything in it is switched off; plumb also works without it. Choose what you need\n\
+        "Created plumb.toml in {}\n\nEverything in it is switched off; plumb also works without it. Choose what you need\n\
          and commit the file. It counts for a change once it is in the base branch.\n\n\
          Next: plumb check",
-        path.display()
+        root.display()
     );
     Ok(ExitCode::SUCCESS)
 }
