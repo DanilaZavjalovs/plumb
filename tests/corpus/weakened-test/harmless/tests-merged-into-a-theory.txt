@@ -1,0 +1,34 @@
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds_down()
+    {
+        Assert.Equal(1, Price.Round(1.4m));
+    }
+
+    [Fact]
+    public void Rounds_up()
+    {
+        Assert.Equal(2, Price.Round(1.6m));
+    }
+
+    [Fact]
+    public void Rounds_half_up()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Theory]
+    [InlineData(1.4, 1)]
+    [InlineData(1.6, 2)]
+    [InlineData(2.5, 3)]
+    public void Rounds(decimal value, int expected)
+    {
+        Assert.Equal(expected, Price.Round(value));
+    }
+}
+== expect

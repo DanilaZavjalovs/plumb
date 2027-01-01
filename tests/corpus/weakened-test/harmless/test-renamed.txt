@@ -1,0 +1,21 @@
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Test1()
+    {
+        var price = Price.Parse("2.50");
+        Assert.Equal(3, price.Round());
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Half_is_rounded_up()
+    {
+        var price = Price.Parse("2.50");
+        Assert.Equal(3, price.Round());
+    }
+}
+== expect

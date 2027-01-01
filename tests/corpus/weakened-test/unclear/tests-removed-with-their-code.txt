@@ -1,0 +1,48 @@
+What they tested is gone too. That is normal, but worth a line.
+== before tests/LegacyPriceTests.cs
+public class LegacyPriceTests
+{
+    [Fact]
+    public void Rounds() => Assert.Equal(3, new LegacyPrice(2.5m).Round());
+
+    [Fact]
+    public void Prints()
+    {
+        var sut = Create();
+        Assert.Equal("2.50", sut.Print());
+    }
+}
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Exports() => Assert.Equal("2.50;EUR", new Price(2.5m).ToCsv());
+
+    [Fact]
+    public void Prints() => Assert.Equal("2.50", new Price(2.5m).ToString());
+}
+== before src/LegacyPrice.cs
+public class LegacyPrice
+{
+    public LegacyPrice(decimal value) { }
+    public int Round() => 0;
+    public string Print() => "";
+}
+== before src/Price.cs
+public class Price
+{
+    public string ToCsv() => "";
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Prints() => Assert.Equal("2.50", new Price(2.5m).ToString());
+}
+== after src/Price.cs
+public class Price
+{
+}
+== expect
+info weakened-test.removed tests/LegacyPriceTests.cs | LegacyPriceTests.Rounds, LegacyPriceTests.Prints
+info weakened-test.removed tests/PriceTests.cs | PriceTests.Exports

@@ -1,0 +1,17 @@
+One finding for the file, not one for each test.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [TestMethod]
+    public void Rounds() => Assert.AreEqual(3, Price.Round(2.5m));
+
+    [TestMethod]
+    public void Zero() => Assert.AreEqual(0, Price.Round(0));
+}
+== both src/Price.cs
+public static class Price
+{
+    public static int Round(decimal value) => (int)(value + 0.5m);
+}
+== expect
+warning weakened-test.removed tests/PriceTests.cs | PriceTests.Rounds, PriceTests.Zero

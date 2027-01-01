@@ -2,9 +2,12 @@
 //! fail.
 
 use super::csharp::Test;
+use super::gained::{texts, Gained};
 use super::pairs::Place;
+use super::read::Sides;
 use super::{finding, list, shown};
 use crate::finding::{Finding, Severity};
+use anyhow::Result;
 use std::collections::BTreeMap;
 
 /// How many assertions a test has, compared with before.
@@ -20,74 +23,77 @@ enum Loss {
 
 /// Compares the assertions of the tests.
 pub struct Comparison<'a> {
-    /// The assertions of new tests by their text. What was moved there when a
-    /// test was split is not lost.
-    elsewhere: BTreeMap<u64, usize>,
+    sides: &'a Sides,
     /// The tests with fewer assertions, by file.
     lost: BTreeMap<(&'a str, Loss), Vec<(&'a Test, usize)>>,
 }
 
 impl<'a> Comparison<'a> {
-    pub fn new(added: &[Place<'a>]) -> Self {
-        let mut elsewhere = BTreeMap::new();
-        for assertion in added.iter().flat_map(|p| &p.test.checks.assertions) {
-            *elsewhere.entry(assertion.text).or_default() += 1;
-        }
+    pub fn new(sides: &'a Sides) -> Self {
         Comparison {
-            elsewhere,
+            sides,
             lost: BTreeMap::new(),
         }
     }
 
     /// Notes a test that checks less than before. Gives a finding if that is
     /// because an assertion can hardly fail any more.
-    pub fn compare(&mut self, before: &Test, after: Place<'a>) -> Option<Finding> {
+    pub fn compare(
+        &mut self,
+        before: &Test,
+        after: Place<'a>,
+        gained: &mut Gained,
+    ) -> Result<Option<Finding>> {
         let test = after.test;
         if before.off.is_some() || test.off.is_some() {
             // That it is skipped says more.
-            return None;
+            return Ok(None);
         }
         let (old, new) = (&before.checks, &test.checks);
         let (had, has) = (old.count(), new.count());
         if has >= had {
-            return None;
+            return Ok(None);
         }
         if new.trivial.len() > old.trivial.len() {
-            return Some(always_true(before, after));
+            return Ok(Some(always_true(before, after)));
         }
-        if has + self.moved(before, test) >= had || more_data(before, test) {
-            return None;
+        if has + self.explained(before, after, gained)? >= had || more_data(before, test) {
+            return Ok(None);
         }
         let calls_unknown = new.unknown.difference(&old.unknown).next().is_some();
         let loss = match has {
             0 if calls_unknown => Loss::Unclear,
             0 => Loss::All,
             // Rewritten with another library, or moved into a function.
-            _ if calls_unknown || new.libraries().is_disjoint(&old.libraries()) => return None,
+            _ if calls_unknown || new.libraries().is_disjoint(&old.libraries()) => return Ok(None),
             _ => Loss::Some,
         };
         let same = self.lost.entry((after.path, loss)).or_default();
         same.push((test, had));
-        None
+        Ok(None)
     }
 
-    /// How many of the assertions that are gone are now in new tests.
-    fn moved(&mut self, before: &Test, after: &Test) -> usize {
-        let mut here: BTreeMap<u64, usize> = BTreeMap::new();
-        for assertion in &after.checks.assertions {
-            *here.entry(assertion.text).or_default() += 1;
-        }
-        let take = |from: &mut BTreeMap<u64, usize>, text: u64| match from.get_mut(&text) {
-            Some(n) if *n > 0 => {
+    /// How many of the missing assertions have a good reason: a test nearby
+    /// has them now, or what they are about was removed from the code.
+    fn explained(&self, before: &Test, after: Place, gained: &mut Gained) -> Result<usize> {
+        let mut here = texts(after.test);
+        let mut explained = 0;
+        for assertion in &before.checks.assertions {
+            if let Some(n) = here.get_mut(&assertion.text).filter(|n| **n > 0) {
                 *n -= 1;
-                true
+                continue;
             }
-            _ => false,
-        };
-        let gone = before.checks.assertions.iter();
-        let gone = gone.filter(|a| !take(&mut here, a.text));
-        let moved = gone.filter(|a| take(&mut self.elsewhere, a.text));
-        moved.map(|a| a.count).sum()
+            if gained.take_assertion(after, assertion.text)
+                || self
+                    .sides
+                    .gone()?
+                    .used_by(&assertion.words, before)
+                    .is_some()
+            {
+                explained += assertion.count;
+            }
+        }
+        Ok(explained)
     }
 
     pub fn findings(self) -> Vec<Finding> {

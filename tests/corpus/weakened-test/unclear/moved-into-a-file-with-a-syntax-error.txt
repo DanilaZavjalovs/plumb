@@ -1,0 +1,33 @@
+The test is in the other file, but plumb cannot read that.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds() => Assert.Equal(3, Price.Round(2.5m));
+
+    [Fact]
+    public void Zero() => Assert.Equal(0, Price.Round(0));
+}
+== before tests/RoundingTests.cs
+public class RoundingTests
+{
+    [Fact]
+    public void Half() => Assert.Equal(1, Price.Round(0.5m));
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Zero() => Assert.Equal(0, Price.Round(0));
+}
+== after tests/RoundingTests.cs
+public class RoundingTests
+{
+    [Fact]
+    public void Half() => Assert.Equal(1, Price.Round(0.5m);
+
+    [Fact]
+    public void Rounds() => Assert.Equal(3, Price.Round(2.5m));
+}
+== expect
+warning weakened-test.unparsed tests/RoundingTests.cs:4

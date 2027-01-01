@@ -1,0 +1,33 @@
+Seen in Polly: the property is gone. The result of `new` is never null, but the
+constructor can still throw, and the test is there for that.
+== before tests/BuilderTests.cs
+public class BuilderTests
+{
+    [Fact]
+    public void Copy_constructor()
+    {
+        new Builder<string>(new Builder()).IsGeneric.Should().BeTrue();
+    }
+
+    [Test]
+    public void Constructor()
+    {
+        Assert.That(new Builder().Name, Is.Null);
+    }
+}
+== after tests/BuilderTests.cs
+public class BuilderTests
+{
+    [Fact]
+    public void Copy_constructor()
+    {
+        new Builder<string>(new Builder()).Should().NotBeNull();
+    }
+
+    [Test]
+    public void Constructor()
+    {
+        Assert.IsNotNull(new Builder());
+    }
+}
+== expect

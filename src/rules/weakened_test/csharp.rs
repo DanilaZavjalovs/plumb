@@ -7,9 +7,9 @@
 use super::assertions::Checks;
 use super::methods::Methods;
 use anyhow::{Context, Result};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use tree_sitter::{Node, Parser};
+use tree_sitter::{Node, Parser, Tree};
 
 /// What plumb needs to know about a C# file.
 #[derive(Debug, Default)]
@@ -18,6 +18,8 @@ pub struct File {
     /// test that seems to be missing may just not be understood.
     pub broken: Option<Broken>,
     pub tests: Vec<Test>,
+    /// The other methods, by class and name, and the line they are in.
+    pub methods: BTreeMap<(String, String), u32>,
     /// `[assembly: Ignore]` and the like, for all tests of a project.
     pub assembly: Vec<Skip>,
 }
@@ -39,6 +41,8 @@ pub struct Test {
     /// The names and values in the body, hashed and sorted. Two tests with
     /// much the same words are the same test under another name.
     pub words: Vec<u64>,
+    /// Only the names, each once.
+    pub names: Vec<u64>,
     /// Set if the test never runs.
     pub off: Option<Skip>,
     /// What skips the test only sometimes, or may do so.
@@ -78,15 +82,19 @@ pub fn may_have_tests(text: &str) -> bool {
     ["Test", "Fact", "Theory"].iter().any(|w| text.contains(w))
 }
 
-pub fn parse(text: &str) -> Result<File> {
-    let text = text.trim_start_matches('\u{feff}');
+fn tree(text: &str) -> Result<Tree> {
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_c_sharp::LANGUAGE.into())
         .context("cannot load the C# grammar")?;
-    let tree = parser
+    parser
         .parse(text, None)
-        .context("the C# parser gave no result")?;
+        .context("the C# parser gave no result")
+}
+
+pub fn parse(text: &str) -> Result<File> {
+    let text = text.trim_start_matches('\u{feff}');
+    let tree = tree(text)?;
     let root = tree.root_node();
     if root.has_error() {
         return Ok(File {
@@ -99,6 +107,62 @@ pub fn parse(text: &str) -> Result<File> {
     source.collect(root, &mut file);
     Ok(file)
 }
+
+/// The types in a file and their members. Nothing if the file cannot be
+/// parsed.
+pub fn declarations(text: &str) -> Result<Option<Declarations>> {
+    let tree = tree(text)?;
+    let root = tree.root_node();
+    if root.has_error() {
+        return Ok(None);
+    }
+    let source = Source(text);
+    let mut found = Declarations::new();
+    let mut open = vec![(root, String::new())];
+    while let Some((node, owner)) = open.pop() {
+        let name = source.field(node, "name").to_string();
+        let inner = match node.kind() {
+            "class_declaration"
+            | "struct_declaration"
+            | "record_declaration"
+            | "interface_declaration"
+            | "enum_declaration"
+            | "delegate_declaration" => {
+                found.insert((name.clone(), None));
+                name
+            }
+            "method_declaration"
+            | "property_declaration"
+            | "enum_member_declaration"
+            | "variable_declarator"
+            | "event_declaration" => {
+                found.insert((owner, Some(name)));
+                continue;
+            }
+            "compilation_unit"
+            | "namespace_declaration"
+            | "file_scoped_namespace_declaration"
+            | "declaration_list"
+            | "enum_member_declaration_list"
+            | "field_declaration"
+            | "event_field_declaration"
+            | "variable_declaration" => owner,
+            // `record Price(decimal Value)`
+            "parameter_list" => {
+                let names = children_of_kind(node, "parameter").into_iter();
+                let names = names.map(|p| source.field(p, "name").to_string());
+                found.extend(names.map(|name| (owner.clone(), Some(name))));
+                continue;
+            }
+            _ => continue,
+        };
+        open.extend(children(node).into_iter().map(|n| (n, inner.clone())));
+    }
+    Ok(Some(found))
+}
+
+/// A type, and its member if it is one.
+pub type Declarations = BTreeSet<(String, Option<String>)>;
 
 pub fn line(node: Node) -> u32 {
     u32::try_from(node.start_position().row + 1).unwrap_or(u32::MAX)
@@ -209,6 +273,31 @@ const SKIP_CONDITIONS: [&str; 3] = ["SkipWhen", "SkipUnless", "SkipExceptions"];
 /// NUnit: ends the test as passed, whatever comes after it.
 const PASS: &str = "Assert.Pass()";
 
+const IN_ASSERTIONS: [&str; 22] = [
+    "Assert",
+    "AreEqual",
+    "AreSame",
+    "Be",
+    "BeFalse",
+    "BeTrue",
+    "Equal",
+    "EqualTo",
+    "False",
+    "Is",
+    "IsFalse",
+    "IsNotNull",
+    "IsNull",
+    "IsTrue",
+    "NotNull",
+    "Null",
+    "Same",
+    "Should",
+    "ShouldBe",
+    "That",
+    "True",
+    "expected",
+];
+
 /// How an attribute skips a test.
 enum Effect {
     None,
@@ -263,6 +352,10 @@ impl<'s> Source<'s> {
                 "method_declaration" => {
                     let test = self.test(node, &class);
                     methods.add(self.method(node, &class), test.is_some());
+                    if test.is_none() {
+                        let name = self.field(node, "name").to_string();
+                        file.methods.insert((class, name), line(node));
+                    }
                     file.tests.extend(test);
                     continue;
                 }
@@ -435,6 +528,7 @@ impl<'s> Source<'s> {
                 .unwrap_or_default(),
             line: line(node.child_by_field_name("name").unwrap_or(node)),
             words: Vec::new(),
+            names: Vec::new(),
             off: None,
             conditions: Vec::new(),
             rows: Vec::new(),
@@ -493,16 +587,32 @@ impl<'s> Source<'s> {
                     false => test.conditions.push(skip),
                 }
             }
-            if node.child_count() > 0 && !node.kind().ends_with("string_literal") {
+            true
+        });
+        test.words = self.words(body, false);
+        test.names = self.words(body, true);
+        test.names.dedup();
+    }
+
+    /// The names and values in the code, hashed and sorted. Names that only
+    /// belong to assertions say nothing about what a test is for.
+    pub fn words(&self, node: Node, only_names: bool) -> Vec<u64> {
+        let mut words = Vec::new();
+        walk(node, &mut |node| {
+            let kind = node.kind();
+            if node.child_count() > 0 && !kind.ends_with("string_literal") {
                 return true;
             }
+            let is_name = kind == "identifier";
+            let is_value = kind.ends_with("_literal") || kind == "string_content";
             let text = self.text(node);
-            if text.starts_with(|c: char| c.is_alphanumeric() || "_@\"".contains(c)) {
-                test.words.push(hash(text));
+            if is_name && !IN_ASSERTIONS.contains(&text) || is_value && !only_names {
+                words.push(hash(text));
             }
             false
         });
-        test.words.sort_unstable();
+        words.sort_unstable();
+        words
     }
 
     /// The calls and `throw` that are reached whenever the method runs: they
@@ -640,7 +750,7 @@ mod tests {
     fn a_very_deep_expression_is_no_problem() {
         let sum = vec!["\"text\""; 30_000].join(" + ");
         let test = only(&format!("[Fact] void M() {{ var x = {sum}; }}"));
-        assert_eq!(test.words.len(), 30_002);
+        assert_eq!(test.words.len(), 30_001);
     }
 
     #[test]

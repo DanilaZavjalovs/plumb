@@ -1,0 +1,20 @@
+No attribute is left in the file, but the methods are.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+}
+== expect
+warning weakened-test.removed tests/PriceTests.cs:3 | PriceTests.Rounds

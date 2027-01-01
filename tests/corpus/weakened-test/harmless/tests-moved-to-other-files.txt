@@ -1,0 +1,40 @@
+One large file becomes two, in another folder and with changes.
+== before tests/PriceTests.cs
+namespace Shop.Tests;
+
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+
+    [Fact]
+    public void Parses()
+    {
+        var price = Price.Parse("2.50");
+        Assert.Equal(2.5m, price.Value);
+    }
+}
+== after tests/Pricing/RoundingTests.cs
+namespace Shop.Tests.Pricing;
+
+public sealed class RoundingTests
+{
+    [Fact]
+    public void Rounds() => Assert.Equal(3, Price.Round(2.5m));
+}
+== after tests/Pricing/ParsingTests.cs
+namespace Shop.Tests.Pricing;
+
+public sealed class ParsingTests
+{
+    [Fact]
+    public void Parses()
+    {
+        var price = Price.Parse("2.50", CultureInfo.InvariantCulture);
+        Assert.Equal(2.5m, price.Value);
+    }
+}
+== expect

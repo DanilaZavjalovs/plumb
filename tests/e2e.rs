@@ -1903,6 +1903,47 @@ fn messages_about_lost_assertions_say_what_is_left() {
 }
 
 #[test]
+fn messages_about_removed_tests_say_what_is_known() {
+    let old = |name: &str| format!("[Fact] public void {name}() => Assert.Null(new {name}X(1));");
+    let class = |body: &str| format!("public class T {{ {body} }}");
+    let many: String = ["A", "B", "C", "D"].map(old).concat();
+    let rows = |rows: &str| format!("[Theory]{rows} public void R(int x) => Assert.Null(x);");
+    let repo = Repo::new(&[
+        ("many.cs", &class(&many)),
+        ("one.cs", &class(&format!("{} {}", old("E"), old("F")))),
+        (
+            "rows.cs",
+            &class(&format!("{} {}", old("G"), rows("[InlineData(1)]"))),
+        ),
+        ("code.cs", &class(&old("H"))),
+        ("src/HX.cs", "public class HX { }"),
+        ("method.cs", &class(&old("I"))),
+    ]);
+    repo.branch("feature");
+    repo.remove("many.cs");
+    repo.write("one.cs", &class(&old("F")));
+    repo.write("rows.cs", &class(&rows("[InlineData(1)][InlineData(2)]")));
+    repo.remove("code.cs");
+    repo.remove("src/HX.cs");
+    repo.write("method.cs", &class(&old("I").replace("[Fact] ", "")));
+    let (code, report) = check_json(&repo);
+    assert_eq!(code, 0);
+    assert_eq!(
+        weakened(&report),
+        [
+            "warning many.cs: 4 tests were removed: `T.A`, `T.B`, `T.C` and 1 more",
+            "warning method.cs: `T.I` is no longer marked as a test, so it does not run",
+            "warning one.cs: test `T.E` was removed",
+            "warning rows.cs: test `T.G` was removed. Another test here has more data now, so this may be a merge, but it does not look the same",
+            "info code.cs: test `T.H` was removed. This change also removes `HX`, which was used there",
+        ]
+    );
+    // Every name is in the report, also those that the message leaves out.
+    assert_eq!(report["findings"][0]["subject"], "T.A, T.B, T.C, T.D");
+    assert_eq!(weakened(&check_json(&repo).1), weakened(&report));
+}
+
+#[test]
 fn a_skip_hidden_by_an_index_flag_is_found() {
     let repo = Repo::new(&[("tests/PriceTests.cs", PRICE_TESTS)]);
     repo.branch("feature");

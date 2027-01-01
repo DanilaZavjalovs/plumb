@@ -7,10 +7,12 @@
 
 mod assertions;
 mod csharp;
+mod gained;
 mod lost;
 mod methods;
 mod pairs;
 mod read;
+mod removed;
 mod skipped;
 
 use super::Rule;
@@ -18,9 +20,11 @@ use crate::finding::{Finding, Severity};
 use crate::git::ChangeSet;
 use anyhow::Result;
 use csharp::Skip;
+use gained::Gained;
 use lost::Comparison;
 use pairs::pair;
 use read::{places, read};
+use removed::removed;
 use skipped::{assembly_skips, skipped, skipped_class, Skipped};
 use std::collections::BTreeMap;
 
@@ -37,14 +41,15 @@ impl Rule for WeakenedTests {
         let old = places(&sides.old);
         let new = places(&sides.new);
         let pairs = pair(&old, &new);
-        let mut checks = Comparison::new(&pairs.new);
+        let mut gained = Gained::new(&old, &pairs);
+        let mut checks = Comparison::new(&sides);
         // Said once for a class, not for each of its tests.
         let mut classes: BTreeMap<(&str, &str), (&Skip, usize)> = BTreeMap::new();
-        for (before, after) in old.iter().zip(pairs.now) {
-            let Some(after) = after else {
+        for (before, after) in old.iter().zip(&pairs.now) {
+            let Some(after) = *after else {
                 continue;
             };
-            out.extend(checks.compare(before.test, after));
+            out.extend(checks.compare(before.test, after, &mut gained)?);
             match skipped(before.test, after) {
                 Skipped::No => {}
                 Skipped::Class(skip) => {
@@ -58,6 +63,8 @@ impl Rule for WeakenedTests {
             out.push(skipped_class(path, class, skip, tests));
         }
         out.extend(checks.findings());
+        let lost = old.iter().zip(&pairs.now).filter(|(_, now)| now.is_none());
+        out.extend(removed(lost.map(|(p, _)| *p), &mut gained, &sides)?);
         Ok(out)
     }
 }

@@ -26,6 +26,7 @@ pub struct Pairs<'a> {
     pub new: Vec<Place<'a>>,
 }
 
+/// Looks up each old test among the new ones.
 pub fn pair<'a>(old: &[Place<'a>], new: &[Place<'a>]) -> Pairs<'a> {
     let mut pairs: Vec<Option<usize>> = vec![None; old.len()];
     let mut free: BTreeSet<usize> = (0..new.len()).collect();
@@ -126,7 +127,7 @@ fn alike(a: &[u64], b: &[u64], least: f64) -> Option<f64> {
 }
 
 /// How many words two sorted lists have in common.
-fn common(a: &[u64], b: &[u64]) -> usize {
+pub fn common(a: &[u64], b: &[u64]) -> usize {
     let (mut i, mut j, mut same) = (0, 0, 0);
     while let (Some(x), Some(y)) = (a.get(i), b.get(j)) {
         same += usize::from(x == y);
@@ -147,6 +148,7 @@ mod tests {
             parameters: parameters.to_string(),
             line: 1,
             words: words.to_vec(),
+            names: words.to_vec(),
             off: None,
             conditions: Vec::new(),
             rows: Vec::new(),

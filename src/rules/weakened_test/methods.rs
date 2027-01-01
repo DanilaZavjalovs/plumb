@@ -1,7 +1,7 @@
 //! What the methods of a file check, together with the methods that they call.
 
 use super::assertions::{Assertion, Call, Checks, Library};
-use super::csharp::{children_of_kind, hash, walk, Source};
+use super::csharp::{children_of_kind, walk, Source};
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
@@ -21,9 +21,8 @@ struct OwnCall {
     class: String,
     name: String,
     arguments: usize,
-    text: u64,
-    /// What it is if there is no such method.
-    library: Option<Library>,
+    /// What it is if there is no such method, and nothing counts as a check.
+    assertion: Assertion,
 }
 
 /// All methods of a file.
@@ -70,35 +69,30 @@ impl Methods {
         // A method that calls itself adds nothing.
         known.insert(at, Checks::default());
         for call in &method.calls {
-            let libraries = match self.find(&method.class, call) {
-                Some(next) if depth < CALLS => {
+            let mut assertion = call.assertion.clone();
+            match self.find(&method.class, call) {
+                Some(next) => {
+                    let called = &self.all[next];
+                    let name = (called.class.clone(), called.name.clone());
+                    checks.called.insert(name);
+                    if depth == CALLS {
+                        continue;
+                    }
                     let inner = self.follow(next, depth + 1, known);
-                    checks.unknown.extend(inner.unknown.iter().cloned());
-                    let (count, libraries) = (inner.count(), inner.libraries());
-                    let text = call.text;
-                    checks.assertions.extend((count > 0).then_some(Assertion {
-                        text,
-                        count,
-                        libraries,
-                    }));
-                    continue;
+                    assertion.count = inner.count();
+                    assertion.libraries = inner.libraries();
+                    checks.called.extend(inner.called);
+                    checks.unknown.extend(inner.unknown);
+                    if assertion.count > 0 {
+                        checks.assertions.push(assertion);
+                    }
                 }
-                Some(_) => None,
-                None if call.class.is_empty() => {
-                    call.library.or(self.statics.then_some(Library::Assert))
+                None if !assertion.libraries.is_empty() => checks.assertions.push(assertion),
+                None if !call.class.is_empty() => {}
+                None if self.statics => {
+                    assertion.libraries.insert(Library::Assert);
+                    checks.assertions.push(assertion);
                 }
-                // Some class or object from elsewhere.
-                None => match call.library {
-                    Some(library) => Some(library),
-                    None => continue,
-                },
-            };
-            match libraries {
-                Some(library) => checks.assertions.push(Assertion {
-                    text: call.text,
-                    count: 1,
-                    libraries: [library].into(),
-                }),
                 None => _ = checks.unknown.insert(call.name.clone()),
             }
         }
@@ -139,19 +133,16 @@ impl Source<'_> {
             parameters: parameters.map_or(0, |p| children_of_kind(p, "parameter").len()),
             ..Default::default()
         };
-        let mut add = |text: String, library: Library| {
-            method.checks.assertions.push(Assertion {
-                text: hash(&text),
-                count: 1,
-                libraries: [library].into(),
-            });
+        let mut add = |text: &str| {
+            let assertion = Assertion::one(text.to_string(), Vec::new(), Some(Library::Assert));
+            method.checks.assertions.push(assertion);
         };
         for attribute in self.attributes(node) {
             let has_result = |(name, _): &(Option<&str>, _)| *name == Some("ExpectedResult");
             if attribute.name == "ExpectedException" {
-                add("ExpectedException".to_string(), Library::Assert);
+                add("ExpectedException");
             } else if attribute.is_test() && attribute.arguments.iter().any(has_result) {
-                add("ExpectedResult".to_string(), Library::Assert);
+                add("ExpectedResult");
                 break;
             }
         }
@@ -167,11 +158,9 @@ impl Source<'_> {
                 }
                 // `Is.Not.Null.And.Not.Empty`, `x.Should().Be(1).And.Be(2)`
                 "member_access_expression" if self.field(node, "name") == "And" => {
-                    method.checks.assertions.push(Assertion {
-                        text: hash(&self.solid(node)),
-                        count: 1,
-                        libraries: BTreeSet::new(),
-                    });
+                    let words = self.words(node, false);
+                    let assertion = Assertion::one(self.solid(node), words, None);
+                    method.checks.assertions.push(assertion);
                 }
                 "invocation_expression" => return self.call(node, &mut method),
                 _ => {}
@@ -193,26 +182,24 @@ impl Source<'_> {
             method.checks.trivial.push(trivial);
             return false;
         }
-        let text = hash(&self.solid(node));
         let library = call.library();
         let is_own = call.is_own(function);
         if is_own && call.name == "nameof" {
             return true;
         }
+        let assertion = || {
+            let words = self.words(node, false);
+            Assertion::one(self.solid(node), words, library)
+        };
         if is_own || !call.class.is_empty() && library != Some(Library::Assert) {
             method.calls.push(OwnCall {
                 class: call.class.to_string(),
                 name: call.name.to_string(),
                 arguments: call.arguments.len(),
-                text,
-                library,
+                assertion: assertion(),
             });
-        } else if let Some(library) = library {
-            method.checks.assertions.push(Assertion {
-                text,
-                count: 1,
-                libraries: [library].into(),
-            });
+        } else if library.is_some() {
+            method.checks.assertions.push(assertion());
         }
         true
     }
@@ -337,6 +324,7 @@ mod tests {
             "Assert.That(true, Is.EqualTo(x));",
             "Assert.NotNull(null);",
             "Assert.NotNull(x);",
+            "Assert.NotNull(new Price(1));",
             "Assert.Null(x);",
             "x.Should().BeTrue();",
             "true.Should().Be(x);",

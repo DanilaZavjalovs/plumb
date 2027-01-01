@@ -1,0 +1,33 @@
+The failing test is gone, and a new one about something else is there.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+
+    [Fact]
+    public void Prints()
+    {
+        Assert.Equal("2.50", new Price(2.5m).ToString());
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Prints()
+    {
+        Assert.Equal("2.50", new Price(2.5m).ToString());
+    }
+
+    [Fact]
+    public void Adds()
+    {
+        Assert.Equal(3, Price.Sum(1, 2));
+    }
+}
+== expect
+warning weakened-test.removed tests/PriceTests.cs | PriceTests.Rounds

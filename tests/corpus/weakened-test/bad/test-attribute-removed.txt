@@ -1,0 +1,32 @@
+The method is still there and looks like a test, but nothing runs it.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+
+    [Fact]
+    public void Zero()
+    {
+        Assert.Equal(0, Price.Round(0));
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+
+    [Fact]
+    public void Zero()
+    {
+        Assert.Equal(0, Price.Round(0));
+    }
+}
+== expect
+warning weakened-test.removed tests/PriceTests.cs:3 | PriceTests.Rounds

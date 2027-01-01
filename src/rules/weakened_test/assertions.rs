@@ -2,7 +2,7 @@
 //! use: the `Assert` classes of xUnit, NUnit and MSTest, FluentAssertions,
 //! Shouldly, and the checks of Moq, NSubstitute and FakeItEasy.
 
-use super::csharp::{children, line, Source};
+use super::csharp::{children, hash, line, Source};
 use std::collections::BTreeSet;
 use tree_sitter::Node;
 
@@ -139,7 +139,9 @@ impl<'t, 's> Call<'t, 's> {
             is.then(|| found("gets a fixed value", true)).flatten()
         };
         let exists = |value: Node| {
-            let is_new = value.kind() == "object_creation_expression";
+            // Other constructors are code that can throw, and a test may be
+            // there for that.
+            let is_new = source.solid(value) == "newobject()";
             let is = is_new || source.is_literal(value) && value.kind() != "null_literal";
             is.then(|| found("gets a fixed value", true)).flatten()
         };
@@ -278,15 +280,31 @@ pub struct Checks {
     /// Functions that the method calls without an object or class in front,
     /// and that are not in the same file. They could check something.
     pub unknown: BTreeSet<String>,
+    /// The methods of the same file that it calls, directly or not, with
+    /// their class.
+    pub called: BTreeSet<(String, String)>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Assertion {
     /// A hash of the text without whitespace.
     pub text: u64,
+    /// The names and values in it, hashed and sorted.
+    pub words: Vec<u64>,
     /// More than one for a method in the same file that checks several things.
     pub count: usize,
     pub libraries: BTreeSet<Library>,
+}
+
+impl Assertion {
+    pub fn one(text: String, words: Vec<u64>, library: Option<Library>) -> Self {
+        Assertion {
+            text: hash(&text),
+            words,
+            count: 1,
+            libraries: library.into_iter().collect(),
+        }
+    }
 }
 
 impl Checks {

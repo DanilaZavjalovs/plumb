@@ -1,0 +1,23 @@
+Two rows replace two tests. The third one is gone.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds_down() => Assert.Equal(1, Price.Round(1.4m));
+
+    [Fact]
+    public void Rounds_up() => Assert.Equal(2, Price.Round(1.6m));
+
+    [Fact]
+    public void Rounds_half_up() => Assert.Equal(3, Price.Round(2.5m));
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Theory]
+    [InlineData(1, 1.4)]
+    [InlineData(2, 1.6)]
+    public void Rounds(int expected, decimal value) => Assert.Equal(expected, Price.Round(value));
+}
+== expect
+warning weakened-test.removed tests/PriceTests.cs | PriceTests.Rounds_half_up
