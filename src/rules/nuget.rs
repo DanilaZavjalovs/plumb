@@ -1,8 +1,9 @@
 //! Rule `nuget-package`: new or changed NuGet package references.
 //!
 //! For every changed project or MSBuild file (`.csproj`, `.fsproj`, `.vbproj`,
-//! `.proj`, `.props`, `.targets`) the package items are read from the working
-//! tree and from the merge-base commit and compared. Reported:
+//! `.sqlproj`, `.proj`, each also with `.user` behind it, `.props`, `.targets`)
+//! the package items are read from the working tree and from the merge-base
+//! commit and compared. Reported:
 //!
 //! | situation                                         | severity |
 //! |---------------------------------------------------|----------|
@@ -75,12 +76,12 @@ impl Change {
 }
 
 fn is_candidate(path: &str) -> bool {
-    let p = path.to_ascii_lowercase();
-    [
-        ".csproj", ".fsproj", ".vbproj", ".proj", ".props", ".targets",
-    ]
-    .iter()
-    .any(|ext| p.ends_with(*ext))
+    const PROJECTS: [&str; 5] = [".csproj", ".fsproj", ".vbproj", ".sqlproj", ".proj"];
+    let path = path.to_ascii_lowercase();
+    let is_one_of = |path: &str, all: &[&str]| all.iter().any(|ext| path.ends_with(ext));
+    // MSBuild reads `App.csproj.user` as a part of `App.csproj`.
+    let project = path.strip_suffix(".user").unwrap_or(&path);
+    is_one_of(project, &PROJECTS) || is_one_of(&path, &[".props", ".targets"])
 }
 
 fn item_kind(tag: &str) -> Option<&'static str> {

@@ -811,6 +811,89 @@ fn packages_in_a_proj_file_are_checked() {
     assert_eq!(code, 1);
 }
 
+/// MSBuild reads `App.csproj.user` together with `App.csproj`, and a database
+/// project can have packages like any other.
+#[test]
+fn packages_in_user_files_and_database_projects_are_checked() {
+    let files = [
+        "src/App.csproj.user",
+        "src/App.fsproj.user",
+        "src/App.vbproj.user",
+        "build/Tools.proj.user",
+        "db/Shop.sqlproj",
+        "db/Shop.sqlproj.user",
+        "Old.CSPROJ.User",
+    ];
+    for file in files {
+        for is_new in [true, false] {
+            let old = csproj(&[("Known.Lib", "1.0.0")]);
+            let mut before = vec![("plumb.toml", BLOCK_POLICY), ("Lib.csproj", &old)];
+            if !is_new {
+                before.push((file, &old));
+            }
+            let repo = Repo::new(&before);
+            repo.branch("feature");
+            repo.write(
+                file,
+                &csproj(&[("Known.Lib", "1.0.0"), ("Evil.Pkg", "1.0.0")]),
+            );
+            let (code, report) = check_json(&repo);
+            let mut want = vec![("nuget.blocked", "error", file)];
+            if is_new {
+                want.push(("nuget.new-known", "info", file));
+            }
+            assert_eq!(codes(&report), want, "{file}, new: {is_new}: {report:#}");
+            assert_eq!(code, 1);
+        }
+    }
+}
+
+#[test]
+fn a_package_in_a_user_file_or_a_database_project_is_known() {
+    for file in ["src/App.csproj.user", "db/Shop.sqlproj"] {
+        let used = csproj(&[("Known.Lib", "1.0.0")]);
+        let repo = Repo::new(&[(file, &used), ("Lib.csproj", &csproj(&[]))]);
+        repo.branch("feature");
+        repo.write("Lib.csproj", &used);
+        let (_, report) = check_json(&repo);
+        let want = [("nuget.new-known", "info", "Lib.csproj")];
+        assert_eq!(codes(&report), want, "{file}: {report:#}");
+    }
+}
+
+/// What Visual Studio and SSDT write into these files all the time.
+#[test]
+fn usual_changes_of_user_files_and_database_projects_are_silent() {
+    let user = |profile: &str| {
+        format!(
+            "<Project ToolsVersion=\"Current\" xmlns=\"http://schemas.microsoft.com/developer/msbuild/2003\">\n  \
+             <PropertyGroup>\n    <ActiveDebugProfile>{profile}</ActiveDebugProfile>\n  \
+             </PropertyGroup>\n</Project>\n"
+        )
+    };
+    let database = |table: &str| {
+        format!(
+            "<Project Sdk=\"Microsoft.Build.Sql/1.0.0\">\n  <ItemGroup>\n    \
+             <Build Include=\"{table}.sql\" />\n    \
+             <PackageReference Include=\"Known.Dacpac\" Version=\"1.0.0\" />\n  \
+             </ItemGroup>\n</Project>\n"
+        )
+    };
+    let repo = Repo::new(&[
+        ("App.csproj.user", &user("http")),
+        ("Shop.sqlproj", &database("Orders")),
+        ("notes.user", "not a project"),
+    ]);
+    repo.branch("feature");
+    repo.write("App.csproj.user", &user("https"));
+    repo.write("Shop.sqlproj", &database("Customers"));
+    repo.write("notes.user", "<still not a project");
+    repo.write("New.csproj.user", &user("IIS Express"));
+    let (code, report) = check_json(&repo);
+    assert_eq!(codes(&report), [], "{report:#}");
+    assert_eq!(code, 0);
+}
+
 #[test]
 fn a_name_from_an_expression_is_not_called_a_new_package() {
     let names = [

@@ -214,7 +214,7 @@ signed yet (see the roadmap).
 |---|---|---|
 | `risky-file` | shipped | Changes to agent config (`.claude/`, `.codex/`, `.gemini/`, `.mcp.json`, `.cursor/`, `.windsurf/`) and agent instructions (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`), editor config (`.vscode/tasks.json` and `settings.json`, `.devcontainer/`), CI (GitHub workflows and local actions, GitLab CI, Azure Pipelines, Jenkinsfile), `CODEOWNERS`, package config (`.npmrc`, `.yarnrc.yml`, `.pnpmfile.cjs`, `nuget.config`), MSBuild (`Directory.Build.props/targets/rsp`), `.config/dotnet-tools.json`, `global.json`, `Directory.Packages.props`, git hooks (`.husky/`, `.githooks/`), `.gitmodules`, and `plumb.toml` |
 | `protected-path` | shipped | Changes under paths the policy assigns to a named owner |
-| `nuget-package` | shipped | New or changed NuGet packages in `.csproj`, `.fsproj`, `.vbproj`, `.proj`, `.props`, `.targets`: blocked, non-ASCII and look-alike names, floating versions, downgrades |
+| `nuget-package` | shipped | New or changed NuGet packages in `.csproj`, `.fsproj`, `.vbproj`, `.sqlproj`, `.proj`, their `.user` files, `.props`, `.targets`: blocked, non-ASCII and look-alike names, floating versions, downgrades |
 | `nuget-source` | shipped | New package sources in `nuget.config`: not in `allowed_sources`, plain `http://`, local folders, cleartext passwords |
 | `migration-edited` | shipped | Database migrations (EF Core, Flyway, Prisma, or named by the policy) that are already in the base branch and were edited, deleted or renamed |
 | `nested-repo` | shipped | Folders that are git repositories of their own (clones, worktrees, submodules): plumb says that it did not check them |
@@ -270,6 +270,9 @@ Limits you should know about:
 - Names and versions from MSBuild properties (`$(Foo)`) are compared as text,
   not resolved. If only the property changes, nothing is reported.
 - Removed packages are not reported.
+- MSBuild reads `App.csproj.user` together with `App.csproj`, so plumb checks it
+  too. But git often ignores these files. Packages in an ignored file are not
+  reported, although they are part of the build on this computer.
 - UTF-8 and UTF-16 files are read; UTF-16 needs a byte order mark, as in
   MSBuild itself.
 - A changed project whose file name is not valid UTF-8 cannot be read. The
