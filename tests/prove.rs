@@ -965,7 +965,8 @@ fn an_interrupt_stops_every_process_and_cleans_up() {
     }
     let plumb = cmd.spawn().unwrap();
     let end = Instant::now() + Duration::from_secs(25);
-    while !beat.exists() {
+    // The file is there a moment before the first beat is in it.
+    while fs::metadata(&beat).map_or(0, |m| m.len()) == 0 {
         assert!(Instant::now() < end, "the tests were never started");
         std::thread::sleep(Duration::from_millis(50));
     }
