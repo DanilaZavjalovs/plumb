@@ -9,30 +9,39 @@ needs a reason a reviewer can read.
 ## Now: v0.1 (pre-alpha)
 
 Done: CLI skeleton, git change collection (including untracked files),
-`risky-file`, `protected-path`, `nuget-package`, `nuget-source`, policy read
-from the merge-base, evidence report, and the feedback loop for tuning
-(`check --record`, `label`, `stats`).
+`risky-file`, `protected-path`, `nuget-package`, `nuget-source`, `nested-repo`,
+`migration-edited`, `weakened-test`, policy read from the merge-base with waivers
+and `plumb init`, evidence report, a Markdown summary, the feedback loop for
+tuning (`check --record`, `label`, `stats`), `plumb prove` (do new tests fail
+without the change?), a GitHub Action, a hook for Claude Code, and release builds
+for Linux, macOS and Windows.
 
-**Not yet verified:** the code has been desk-checked but never compiled. The
-first task is `cargo test` on a machine with a Rust toolchain.
+**Verified so far:** CI builds the code and passes all unit and end-to-end
+tests on Linux, macOS and Windows. The GitHub Action has only been tested with a
+stand-in for GitHub: it needs a published release.
 
 ## Phase 0: make it trustworthy (1-2 weeks)
 
-- Build and `cargo test` green on Linux, macOS and Windows; CI for this repo.
-- ~~End-to-end tests on temporary git repos~~ written (`tests/e2e.rs`),
-  waiting for a first run.
+- ~~Build and `cargo test` green on Linux, macOS and Windows; CI for this
+  repo~~ done (`.github/workflows/ci.yml`).
+- ~~End-to-end tests on temporary git repos~~ done (`tests/e2e.rs`).
 - ~~Detect the default branch automatically~~ done (`origin/HEAD`, `main`,
   `master`).
 - ~~`git::show` no longer treats every git failure as "file absent"~~ done.
-- Optional exit-code mapping for agent hooks.
-- Release binaries.
+- ~~Changes that git does not show~~ done: ignored risky files,
+  `assume-unchanged`, `skip-worktree`, sparse checkouts. Nested repositories
+  and changed submodules are reported as not checked (`nested-repo`).
+- ~~Exit-code mapping for agent hooks~~ done for Claude Code
+  (`examples/claude-code`).
+- ~~Release binaries~~ done: a tag builds a draft release for Linux, macOS (x64
+  and arm64 each) and Windows.
 - **Exit criterion:** one week on a real repository; every false positive logged.
 
 ## Phase 1: NuGet supply chain (2-3 weeks)
 
 - ~~`nuget-package`~~ first version written: new and changed
-  `PackageReference`, `PackageVersion`, `GlobalPackageReference` against the
-  merge-base, with look-alike and non-ASCII detection, floating versions,
+  `PackageReference`, `PackageVersion`, `GlobalPackageReference`,
+  `PackageDownload` against the merge-base, with look-alike and non-ASCII detection, floating versions,
   downgrades, and `[nuget] allow` / `block` in the policy.
 - ~~`nuget-source`~~ first version written: new sources, `http://`, local
   folders, `allowed_sources`, cleartext passwords. Still missing:
@@ -43,9 +52,10 @@ first task is `cargo test` on a machine with a Rust toolchain.
 - Replace the hand-curated popular-package list with one generated from
   nuget.org data (needs network at build time, not at run time). Until then,
   `[nuget] watch` lets a team add its own IDs without rebuilding.
-- Speed: the repo-wide "already used" scan spawns one `git` process per
-  project file. `plumb stats` now reports median and maximum run time, so
-  switch to `git cat-file --batch` only if the numbers say it matters.
+- Speed: all file versions are read through one `git cat-file --batch`
+  process (done). What is left is mostly git itself: `git diff`, and reading
+  objects that are not packed yet. The numbers are under "How we will know it
+  works".
 - Tune the look-alike heuristics on evidence: `plumb stats` splits them into
   `nuget.lookalike-separators`, `-confusable` and `-edit`. If `-edit` shows a
   high noise rate after a week of labeling, restrict or drop it.
@@ -54,9 +64,11 @@ first task is `cargo test` on a machine with a Rust toolchain.
 
 ## Phase 2: C# tests and domain rules (3-4 weeks)
 
-- tree-sitter-c-sharp integration.
-- `weakened-test`: Skip, Ignore or Explicit added; tests or assertions removed
-  (xUnit, NUnit, MSTest).
+- ~~tree-sitter-c-sharp integration~~ done.
+- ~~`weakened-test`~~ first version written: Skip, Ignore or Explicit added;
+  tests or assertions removed; assertions that cannot fail (xUnit, NUnit,
+  MSTest). What it does not see is listed in the README. Each situation has its
+  own code, so `plumb stats` shows which one is noisy.
 - `money-type`: `decimal` replaced by `double` or `float` in configured paths.
 - `time-handling`: `DateTime.Now` and time-zone changes in configured paths.
 - `rounding`: `Math.Round` and `MidpointRounding` changes in configured paths.
@@ -64,16 +76,19 @@ first task is `cargo test` on a machine with a Rust toolchain.
 
 ## Phase 3: evidence you can defend (3-4 weeks)
 
-- Waivers: time-boxed, with a reason and a named approver, recorded in the
-  evidence.
+- ~~Waivers: time-boxed, with a reason and a named approver, recorded in the
+  evidence~~ done (`[[waiver]]` in the policy).
 - Signed evidence (in-toto / DSSE attestation) and a `verify` command.
-- SARIF output and a Markdown PR summary.
+- ~~A Markdown summary for pull requests~~ done (`--format markdown` and the
+  GitHub Action in `action.yml`).
+- SARIF output.
 - Published JSON Schema; evidence schema v1 frozen.
 - Retention and audit guidance, agreed with a compliance function.
 
 ## Phase 4: the agent loop (2-3 weeks)
 
-- Hook mode with concise output for agents; examples for the common agents.
+- Hook mode with concise output for agents; examples for more agents than Claude
+  Code.
 - Fix hints per rule, `plumb explain <rule>`, inline ignore with a mandatory
   reason.
 - Evaluate exposing `plumb check` as an MCP tool.
@@ -97,7 +112,11 @@ LLM-based review, vulnerability databases, sandboxing, auto-fixing code.
 ## How we will know it works (initial hypotheses, to be tuned)
 
 - Share of findings dismissed as false positives, per rule: under 10%.
-- Median run time on a 1,000-file diff: under 1 second.
+- Median run time on a 1,000-file diff: under 1 second. Measured with a
+  release build on one Windows 11 machine: 0.9 s for 1,000 changed `.cs`
+  files without tests, and 1.4 s for 1,000 test files with ten tests each,
+  because those are parsed. For 1,000 changed projects 0.7 s in a packed
+  repository, such as a fresh clone, and 1.1 s if no object is packed.
 - Share of agent-authored pull requests with an evidence record: 100% in the pilot.
 - Time in review and escaped defects, tracked before and after the pilot.
 
@@ -123,7 +142,7 @@ Next for the loop:
 
 - `plumb triage`: walk through unlabeled findings of the last run
   interactively.
-- Waivers: turn an `expected` label into a reviewed entry in `plumb.toml`
+- Write a `[[waiver]]` from an `expected` label: a reviewed entry in `plumb.toml`
   (owner, reason, expiry) so it survives in the evidence report.
 - Merge logs from several machines or CI (`--data-dir` already allows it for a
   single directory).

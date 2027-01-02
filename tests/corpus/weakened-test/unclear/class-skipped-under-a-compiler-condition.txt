@@ -1,0 +1,38 @@
+One finding for the class, not one for each test.
+== before tests/PriceTests.cs
+[TestFixture]
+public class PriceTests
+{
+    [Test]
+    public void Rounds()
+    {
+        Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+    }
+
+    [Test]
+    public void Zero()
+    {
+        Assert.That(Price.Round(0), Is.EqualTo(0));
+    }
+}
+== after tests/PriceTests.cs
+[TestFixture]
+#if NET20
+[Ignore("not on .NET 2.0")]
+#endif
+public class PriceTests
+{
+    [Test]
+    public void Rounds()
+    {
+        Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+    }
+
+    [Test]
+    public void Zero()
+    {
+        Assert.That(Price.Round(0), Is.EqualTo(0));
+    }
+}
+== expect
+warning weakened-test.skipped-conditionally tests/PriceTests.cs:3 | PriceTests

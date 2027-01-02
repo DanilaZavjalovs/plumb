@@ -1,0 +1,25 @@
+Three assertions became one that runs three times.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        Assert.Equal(1, Price.Round(1.4m));
+        Assert.Equal(2, Price.Round(1.5m));
+        Assert.Equal(2, Price.Round(2.4m));
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Theory]
+    [InlineData(1, 1.4)]
+    [InlineData(2, 1.5)]
+    [InlineData(2, 2.4)]
+    public void Rounds(int expected, decimal value)
+    {
+        Assert.Equal(expected, Price.Round(value));
+    }
+}
+== expect

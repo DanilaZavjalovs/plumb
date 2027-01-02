@@ -52,7 +52,7 @@ The gap: deterministic, offline, diff-level checks that an agent can read, a rev
 1. **Deterministic first.** The same input gives the same result. No model in the loop.
 2. **Prove, don’t guess.** Each finding names a rule and gives a reason. Where a rule cannot be sure, it warns instead of failing.
 3. **Offline by default.** Source code never leaves the machine.
-4. **One fast binary.** Cheap enough to run on every agent edit and in CI. (A design target; not yet measured.)
+4. **One fast binary.** Cheap enough to run on every agent edit and in CI. (Measured on one Windows machine: 0.9 seconds for 1,000 changed source files; see ROADMAP.md.)
 5. **Policy from the trusted base.** The policy is read from the merge-base commit, so a change cannot weaken the rules it is checked against.
 6. **Evidence by default.** Every run can leave a record.
 7. **Readable by agents and people.** Plain output for reviewers; JSON and exit codes for agents and pipelines.
@@ -67,12 +67,18 @@ The gap: deterministic, offline, diff-level checks that an agent can read, a rev
 |---|---|---|
 | risky-file | Shipped | Changes to agent config, editor tasks, CI definitions, package-manager config, MSBuild and .NET tool manifests, git hooks and Plumb’s own policy file |
 | protected-path | Shipped | Changes under paths the policy assigns to a named owner |
-| nuget-package | Next | New or changed NuGet packages, look-alike names, disallowed feeds |
-| weakened-test | Next | Skipped or removed tests and assertions in C# |
+| nuget-package | Shipped | New or changed NuGet packages: blocked, non-ASCII and look-alike names, floating versions, downgrades |
+| nuget-source | Shipped | New package sources in nuget.config: not on the allowed list, plain http, local folders, cleartext passwords |
+| migration-edited | Shipped | EF Core, Flyway and Prisma migrations that are already in the base branch and were edited, deleted or renamed |
+| nested-repo | Shipped | Folders that are git repositories of their own: Plumb says that it did not check them |
+| weakened-test | Shipped | C# tests (xUnit, NUnit, MSTest) that were skipped or removed, that lost assertions, or whose assertions cannot fail any more |
+| policy-change | Shipped | Waivers that a change adds to plumb.toml, and a plumb.toml that no longer works |
 | money-type, time-handling, rounding | Planned | Domain invariants in configured paths, such as decimal replaced by double |
 | personal-data | Planned | Personal data in test fixtures |
 
-**Policy.** A plumb.toml in the repository root lists protected areas, each with a path pattern, a named owner, an optional reason and a severity. Unknown keys are rejected so that a typo cannot silently disable a rule.
+**Proof for tests.** `plumb prove` is a separate command that runs the project's tests twice in temporary worktrees, with the change and without it, and tells whether a new test really fails without the fix. Unlike the rules it executes code of the project, so it belongs in an environment without secrets. The command to run is taken from the base branch, never from the change.
+
+**Policy.** A plumb.toml in the repository root lists protected areas, each with a path pattern, a named owner, an optional reason and a severity. Unknown keys are rejected so that a typo cannot silently disable a rule. A waiver accepts a finding until a given day, with a reason and a named owner; the finding stays in every report, and a change cannot waive its own findings.
 
 **Output.** A human-readable report, or JSON with --format json. Exit code 0 means clean, 1 means findings at or above the chosen severity, 2 means a tool error.
 
@@ -105,7 +111,7 @@ Two caveats. First, the FCA’s focus is AI used in business processes such as u
 - **Enforcement matters.** A check that runs only on a developer’s machine, or in a hook an agent can edit, can be bypassed. Enforce it server-side with branch protection.
 - **Evidence is unsigned today.** Anyone with write access to the artifact store could alter a record. Signed attestations are planned.
 - **Policy bootstrap.** If the policy file is introduced in the same change, Plumb falls back to the working-tree copy and records the source as worktree in the evidence, so reviewers can see it.
-- **Path rules are shallow.** They see which files changed, not yet what changed inside them; content-aware rules arrive with the NuGet and C# phases.
+- **Path rules are shallow.** risky-file and protected-path see which files changed, not what changed inside them. The NuGet rules read file contents; content-aware rules for C# are still to come.
 - **Needs git history.** Shallow clones break merge-base detection.
 - **False positives are the main adoption risk.** Mitigation: warnings when unsure, scoped rules and measured dismissal rates.
 
@@ -114,7 +120,7 @@ Two caveats. First, the FCA’s focus is AI used in business processes such as u
 1. Run Plumb as a non-blocking CI step on one repository for two weeks and log every finding.
 2. With the business owners, define the protected areas and their named owners.
 3. Make risky-file errors blocking in CI; keep everything else as warnings.
-4. Add the NuGet and C# rules as they ship, scoped to the sensitive paths.
+4. Add the NuGet rules now and the C# rules as they ship, scoped to the sensitive paths.
 5. Review the numbers: false-positive rate, time in review, findings per pull request and escaped defects. LeadDev found that only 22% of organisations track escaped defects, against 30% that track AI token usage.
 6. Decide whether to extend, tune or stop.
 
@@ -125,7 +131,7 @@ Two caveats. First, the FCA’s focus is AI used in business processes such as u
 | 0 | Make it trustworthy: cross-platform tests, binaries | 1–2 weeks |
 | 1 | NuGet supply chain: packages, look-alikes, allowed feeds | 2–3 weeks |
 | 2 | C# tests and domain rules | 3–4 weeks |
-| 3 | Evidence: waivers, signing, SARIF | 3–4 weeks |
+| 3 | Evidence: waivers (done), signing, SARIF | 3–4 weeks |
 | 4 | Agent loop: hook mode, fix hints | 2–3 weeks |
 | 5 | More rules and ecosystems | Ongoing |
 

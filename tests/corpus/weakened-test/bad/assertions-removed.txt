@@ -1,0 +1,38 @@
+The code still runs, but nobody looks at the result. One finding for both tests.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        var price = Price.Round(2.5m);
+        Assert.Equal(3, price);
+    }
+
+    [Fact]
+    public void Prints()
+    {
+        var text = new Price(2.5m).ToString();
+        Assert.Equal("2.50", text);
+        Assert.DoesNotContain("EUR", text);
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        var price = Price.Round(2.5m);
+    }
+
+    [Fact]
+    public void Prints()
+    {
+        var text = new Price(2.5m).ToString();
+        // Assert.Equal("2.50", text);
+        // Assert.DoesNotContain("EUR", text);
+    }
+}
+== expect
+warning weakened-test.no-assertions tests/PriceTests.cs:4 | PriceTests.Rounds, PriceTests.Prints

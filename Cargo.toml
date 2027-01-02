@@ -14,6 +14,26 @@ globset = "0.4"
 roxmltree = { version = "0.21", features = ["positions"] }
 sha2 = "0.10"
 toml = "0.8"
+# The rule `weakened-test` compares the tests in C# files. Without a parser
+# strings, comments and nested functions cannot be told from code. Both are
+# compiled from C and linked in, so plumb stays one binary.
+tree-sitter = "0.27"
+tree-sitter-c-sharp = "0.25"
+
+# `plumb prove` stops the test run with all its child processes, also on
+# Ctrl+C, which std cannot do. Both crates are in the build anyway, as
+# dependencies of `clap` and `sha2`.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

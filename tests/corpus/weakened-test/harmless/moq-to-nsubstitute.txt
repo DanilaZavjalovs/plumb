@@ -1,0 +1,24 @@
+== before tests/OrderTests.cs
+public class OrderTests
+{
+    [Fact]
+    public void Sends_a_mail()
+    {
+        var mail = new Mock<IMail>();
+        new Order(mail.Object).Pay();
+        mail.Verify(m => m.Send("paid"), Times.Once());
+        mail.VerifyNoOtherCalls();
+    }
+}
+== after tests/OrderTests.cs
+public class OrderTests
+{
+    [Fact]
+    public void Sends_a_mail()
+    {
+        var mail = Substitute.For<IMail>();
+        new Order(mail).Pay();
+        mail.Received(1).Send("paid");
+    }
+}
+== expect

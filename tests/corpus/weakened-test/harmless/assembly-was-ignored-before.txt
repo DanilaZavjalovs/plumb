@@ -1,0 +1,10 @@
+== before tests/AssemblyInfo.cs
+using NUnit.Framework;
+
+[assembly: Ignore("needs a database")]
+== after tests/AssemblyInfo.cs
+using NUnit.Framework;
+
+[assembly: Ignore("needs a database server")]
+[assembly: Parallelizable]
+== expect

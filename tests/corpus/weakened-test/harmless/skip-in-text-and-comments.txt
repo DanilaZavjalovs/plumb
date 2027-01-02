@@ -1,0 +1,26 @@
+Only a parser can tell this from code.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Prints()
+    {
+        Assert.Contains("total", Receipt.Print());
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    // [Ignore("old")]
+    /* [Fact(Skip = "old")] */
+    [Fact]
+    public void Prints()
+    {
+        // Assert.Ignore("no printer");
+        var code = """
+            [Ignore] public class PriceTests { [Fact(Skip = "x")] void M() => Assert.Ignore(); }
+            """;
+        Assert.Contains("total", Receipt.Print(code));
+    }
+}
+== expect

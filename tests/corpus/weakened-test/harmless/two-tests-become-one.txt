@@ -1,0 +1,32 @@
+All assertions are still there.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Parses_the_value()
+    {
+        var price = Price.Parse("2.50 EUR");
+        Assert.Equal(2.5m, price.Value);
+    }
+
+    [Fact]
+    public void Parses_the_currency()
+    {
+        var price = Price.Parse("2.50 EUR");
+        Assert.Equal("EUR", price.Currency.Code);
+        Assert.True(price.HasCurrency);
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Parses()
+    {
+        var price = Price.Parse("2.50 EUR");
+        Assert.Equal(2.5m, price.Value);
+        Assert.Equal("EUR", price.Currency.Code);
+        Assert.True(price.HasCurrency);
+    }
+}
+== expect

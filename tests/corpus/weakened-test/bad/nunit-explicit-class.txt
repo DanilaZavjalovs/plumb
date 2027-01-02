@@ -1,0 +1,35 @@
+NUnit: an attribute on the class skips all its tests. That is one finding. A
+nested class is a fixture of its own.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Test]
+    public void Rounds_up() => Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+
+    [Test]
+    public void Rounds_down() => Assert.That(Price.Round(2.4m), Is.EqualTo(2));
+
+    public class Zero
+    {
+        [Test]
+        public void Stays() => Assert.That(Price.Round(0), Is.EqualTo(0));
+    }
+}
+== after tests/PriceTests.cs
+[Explicit]
+public class PriceTests
+{
+    [Test]
+    public void Rounds_up() => Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+
+    [Test]
+    public void Rounds_down() => Assert.That(Price.Round(2.4m), Is.EqualTo(2));
+
+    public class Zero
+    {
+        [Test]
+        public void Stays() => Assert.That(Price.Round(0), Is.EqualTo(0));
+    }
+}
+== expect
+error weakened-test.skipped tests/PriceTests.cs:1 | PriceTests

@@ -1,0 +1,26 @@
+NUnit is replaced by xUnit. The test was skipped before.
+== before tests/PriceTests.cs
+using NUnit.Framework;
+
+[TestFixture]
+public class PriceTests
+{
+    [Test]
+    [Ignore("flaky")]
+    public void Rounds() => Assert.AreEqual(3, Price.Round(2.5m));
+
+    [Test]
+    public void Zero() => Assert.AreEqual(0, Price.Round(0));
+}
+== after tests/PriceTests.cs
+using Xunit;
+
+public class PriceTests
+{
+    [Fact(Skip = "flaky")]
+    public void Rounds() => Assert.Equal(3, Price.Round(2.5m));
+
+    [Fact]
+    public void Zero() => Assert.Equal(0, Price.Round(0));
+}
+== expect

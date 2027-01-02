@@ -1,0 +1,16 @@
+plumb does not look at the clock: the same change gives the same findings.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Test]
+    public void Rounds() => Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Test]
+    [Ignore("after the release", Until = "2031-01-01")]
+    public void Rounds() => Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+}
+== expect
+warning weakened-test.skipped-conditionally tests/PriceTests.cs:4 | PriceTests.Rounds

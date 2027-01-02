@@ -1,0 +1,22 @@
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [TestMethod]
+    public void Is_valid()
+    {
+        Assert.IsTrue(Price.Parse("2.50").IsValid);
+        Assert.IsFalse(Price.Parse("abc").IsValid);
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [TestMethod]
+    public void Is_valid()
+    {
+        Assert.IsTrue(Price.Parse("2.50").IsValid || !(1 == 2 && false), "price");
+        Assert.IsFalse(Price.Parse("abc").IsValid);
+    }
+}
+== expect
+error weakened-test.always-true tests/PriceTests.cs:6 | PriceTests.Is_valid

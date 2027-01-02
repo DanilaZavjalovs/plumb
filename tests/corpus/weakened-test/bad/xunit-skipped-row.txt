@@ -1,0 +1,25 @@
+xUnit v3 can skip a single row of data.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(2.5, 3)]
+    public void Rounds(decimal value, int expected)
+    {
+        Assert.Equal(expected, Price.Round(value));
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(2.5, 3, Skip = "later")]
+    public void Rounds(decimal value, int expected)
+    {
+        Assert.Equal(expected, Price.Round(value));
+    }
+}
+== expect
+error weakened-test.skipped tests/PriceTests.cs:5 | PriceTests.Rounds: data

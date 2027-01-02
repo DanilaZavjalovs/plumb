@@ -1,0 +1,22 @@
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Theory]
+    [InlineData(2.5, 3)]
+    [InlineData(-2.5, -3)]
+    public void Rounds(decimal value, decimal rounded)
+    {
+        Assert.Equal(rounded, Price.Round(value));
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Theory]
+    [InlineData(2.5, 3)]
+    public void Rounds(decimal value, decimal rounded)
+    {
+        Assert.Equal(rounded, Price.Round(value));
+    }
+}
+== expect

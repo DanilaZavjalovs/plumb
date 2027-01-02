@@ -1,0 +1,38 @@
+Another framework, with other names for everything.
+== before tests/PriceTests.cs
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+[TestClass]
+public class PriceTests
+{
+    [TestMethod]
+    [DataRow(1, 1)]
+    [DataRow(2, 2)]
+    public void Keeps(int value, int expected)
+    {
+        Assert.AreEqual(expected, Price.Round(value));
+        Assert.IsInstanceOfType(Price.Round(value), typeof(int));
+    }
+
+    [TestMethod]
+    [ExpectedException(typeof(FormatException))]
+    public void Rejects_text() => Price.Parse("abc");
+}
+== after tests/PriceTests.cs
+using NUnit.Framework;
+
+[TestFixture]
+public class PriceTests
+{
+    [TestCase(1, 1)]
+    [TestCase(2, 2)]
+    public void Keeps(int value, int expected)
+    {
+        Assert.That(Price.Round(value), Is.EqualTo(expected));
+        Assert.That(Price.Round(value), Is.TypeOf<int>());
+    }
+
+    [Test]
+    public void Rejects_text() => Assert.That(() => Price.Parse("abc"), Throws.TypeOf<FormatException>());
+}
+== expect

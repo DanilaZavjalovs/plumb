@@ -1,0 +1,30 @@
+The property is gone, so nothing can check it any more.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Defaults()
+    {
+        var price = new Price(2.5m);
+        Assert.Equal(2.5m, price.Value);
+        Assert.Null(price.LegacyCode);
+    }
+}
+== before src/Price.cs
+public record Price(decimal Value)
+{
+    public string? LegacyCode { get; init; }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Defaults()
+    {
+        var price = new Price(2.5m);
+        Assert.Equal(2.5m, price.Value);
+    }
+}
+== after src/Price.cs
+public record Price(decimal Value);
+== expect

@@ -1,0 +1,19 @@
+A merge that is not finished. The tests in it were not checked, and plumb says so.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds() => Assert.Equal(3, Price.Round(2.5m));
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+<<<<<<< HEAD
+    [Fact(Skip = "flaky")]
+=======
+    [Fact]
+>>>>>>> other
+    public void Rounds() => Assert.Equal(3, Price.Round(2.5m));
+}
+== expect
+warning weakened-test.unparsed tests/PriceTests.cs:5

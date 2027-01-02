@@ -1,0 +1,21 @@
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [TestMethod]
+    [ExpectedException(typeof(FormatException))]
+    public void Rejects_text()
+    {
+        Price.Parse("abc");
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [TestMethod]
+    public void Rejects_text()
+    {
+        try { Price.Parse("abc"); } catch { }
+    }
+}
+== expect
+warning weakened-test.no-assertions tests/PriceTests.cs:4 | PriceTests.Rejects_text

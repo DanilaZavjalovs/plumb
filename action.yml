@@ -1,0 +1,54 @@
+name: plumb
+description: Deterministic checks for changes made by AI coding agents
+inputs:
+  base:
+    description: >-
+      Ref to compare against, for example `origin/main`. In a pull request the
+      default is its base branch.
+    default: ""
+  fail-on:
+    description: Lowest severity that fails the job - `info`, `warning` or `error`.
+    default: error
+  comment:
+    description: >-
+      Keep one comment with the findings in the pull request. It needs the
+      permission `pull-requests: write`. The summary of the job has the same text.
+    default: "true"
+outputs:
+  report:
+    description: Path of the JSON report. There is none if plumb could not run.
+    value: ${{ steps.check.outputs.report }}
+branding:
+  icon: check-circle
+  color: gray-dark
+
+runs:
+  using: composite
+  steps:
+    - name: Install plumb
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/action/install.sh"
+
+    # No token here: this step reads what somebody else has written.
+    - name: Check the change
+      id: check
+      shell: bash
+      env:
+        PLUMB_BASE: ${{ inputs.base }}
+        PLUMB_FAIL_ON: ${{ inputs.fail-on }}
+      run: bash "$GITHUB_ACTION_PATH/action/check.sh"
+
+    - name: Update the comment
+      if: inputs.comment == 'true' && github.event.pull_request.number
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+      run: bash "$GITHUB_ACTION_PATH/action/comment.sh"
+
+    - name: Result
+      shell: bash
+      env:
+        CODE: ${{ steps.check.outputs.code }}
+      run: exit "$CODE"

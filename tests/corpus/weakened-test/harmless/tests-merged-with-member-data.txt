@@ -1,0 +1,32 @@
+plumb does not count the rows of `[MemberData]`; the new test does the same.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds_down()
+    {
+        var price = new Price(1.4m, Currency.Euro);
+        price.Round().ShouldBe(1);
+    }
+
+    [Fact]
+    public void Rounds_up()
+    {
+        var price = new Price(1.6m, Currency.Euro);
+        price.Round().ShouldBe(2);
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    public static TheoryData<decimal, int> Values => new() { { 1.4m, 1 }, { 1.6m, 2 } };
+
+    [Theory]
+    [MemberData(nameof(Values))]
+    public void Rounds(decimal value, int expected)
+    {
+        var price = new Price(value, Currency.Euro);
+        price.Round().ShouldBe(expected);
+    }
+}
+== expect

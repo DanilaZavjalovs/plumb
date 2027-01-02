@@ -1,0 +1,25 @@
+There are more rows of data now, but the test does something else.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Theory]
+    [InlineData(1.4, 1)]
+    public void Rounds(decimal value, int expected) => Assert.Equal(expected, Price.Round(value));
+
+    [Fact]
+    public void Handles_half_values()
+    {
+        var calculator = new Calculator(Rounding.HalfUp);
+        Assert.Equal(3, calculator.Apply(2.5m));
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Theory]
+    [InlineData(1.4, 1)]
+    [InlineData(2.5, 3)]
+    public void Rounds(decimal value, int expected) => Assert.Equal(expected, Price.Round(value));
+}
+== expect
+warning weakened-test.removed tests/PriceTests.cs | PriceTests.Handles_half_values

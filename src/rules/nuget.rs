@@ -1,8 +1,9 @@
 //! Rule `nuget-package`: new or changed NuGet package references.
 //!
 //! For every changed project or MSBuild file (`.csproj`, `.fsproj`, `.vbproj`,
-//! `.props`, `.targets`) the package items are read from the working tree and
-//! from the merge-base commit and compared. Reported:
+//! `.sqlproj`, `.proj`, each also with `.user` behind it, `.props`, `.targets`)
+//! the package items are read from the working tree and from the merge-base
+//! commit and compared. Reported:
 //!
 //! | situation                                         | severity |
 //! |---------------------------------------------------|----------|
@@ -10,18 +11,19 @@
 //! | package ID has non-ASCII characters               | error    |
 //! | new package that looks like a popular one         | warning  |
 //! | new package not used anywhere else in the repo    | warning  |
+//! | new item whose name is an expression (`$(Foo)`)   | warning  |
 //! | floating version (`1.*`)                          | warning  |
 //! | version downgrade                                 | warning  |
 //! | new package that is allowed or already used       | info     |
 //! | version upgrade or other version change           | info     |
 //!
-//! Removed packages are not reported. Versions that come from MSBuild
-//! properties (`$(Foo)`) cannot be resolved offline and are compared as text.
+//! Removed packages are not reported. Names and versions that come from
+//! MSBuild properties (`$(Foo)`) are not resolved but compared as text.
 
 use super::lookalike::Lookalikes;
 use super::Rule;
 use crate::finding::{Finding, Severity};
-use crate::git::{self, ChangeSet, Status};
+use crate::git::{ChangeSet, Status};
 use crate::policy::Nuget;
 use anyhow::Result;
 use std::cmp::Ordering;
@@ -30,17 +32,24 @@ use std::collections::{HashMap, HashSet};
 const RULE: &str = "nuget-package";
 
 /// MSBuild item types that name a NuGet package.
-const ITEM_KINDS: [&str; 3] = [
+const ITEM_KINDS: [&str; 4] = [
     "PackageReference",
     "PackageVersion",
     "GlobalPackageReference",
+    PACKAGE_DOWNLOAD,
 ];
+
+/// Only downloads the package. Takes exact versions (`[1.0]`), several of
+/// them separated by `;` or in several items for the same package.
+const PACKAGE_DOWNLOAD: &str = "PackageDownload";
 
 #[derive(Debug, Clone)]
 struct Package {
     /// One of [`ITEM_KINDS`], in canonical spelling.
     kind: &'static str,
     id: String,
+    /// `id` is not a name but an MSBuild expression that gives the name.
+    expression: bool,
     version: Option<String>,
     /// Conditions of the item and of its `ItemGroup`. The same package may
     /// legitimately appear several times under different conditions.
@@ -67,10 +76,12 @@ impl Change {
 }
 
 fn is_candidate(path: &str) -> bool {
-    let p = path.to_ascii_lowercase();
-    [".csproj", ".fsproj", ".vbproj", ".props", ".targets"]
-        .iter()
-        .any(|ext| p.ends_with(*ext))
+    const PROJECTS: [&str; 5] = [".csproj", ".fsproj", ".vbproj", ".sqlproj", ".proj"];
+    let path = path.to_ascii_lowercase();
+    let is_one_of = |path: &str, all: &[&str]| all.iter().any(|ext| path.ends_with(ext));
+    // MSBuild reads `App.csproj.user` as a part of `App.csproj`.
+    let project = path.strip_suffix(".user").unwrap_or(&path);
+    is_one_of(project, &PROJECTS) || is_one_of(&path, &[".props", ".targets"])
 }
 
 fn item_kind(tag: &str) -> Option<&'static str> {
@@ -83,6 +94,66 @@ fn child_text(node: &roxmltree::Node<'_, '_>, name: &str) -> Option<String> {
         .find(|c| c.is_element() && c.tag_name().name().eq_ignore_ascii_case(name))?;
     let text = child.text()?.trim();
     (!text.is_empty()).then(|| text.to_string())
+}
+
+/// Decodes `%XX` as MSBuild does: once, and only before two hexadecimal
+/// digits, which are the number of one character.
+fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('%') {
+        out.push_str(before);
+        let digits = after
+            .get(..2)
+            .filter(|d| d.bytes().all(|b| b.is_ascii_hexdigit()));
+        match digits.and_then(|d| u8::from_str_radix(d, 16).ok()) {
+            Some(number) => {
+                out.push(char::from(number));
+                rest = &after[2..];
+            }
+            None => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Whether MSBuild computes the text: properties, item lists and metadata.
+/// An escaped `%24(Foo)` is not an expression.
+fn is_expression(text: &str) -> bool {
+    ["$(", "@(", "%("].iter().any(|start| text.contains(start))
+}
+
+/// What NuGet gets for a name or a version: decoded, then without the spaces
+/// around it. `None` if nothing is left.
+fn value(text: &str) -> Option<String> {
+    let text = unescape(text);
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// Metadata of an item, written as an attribute or as a child element.
+fn metadata(node: &roxmltree::Node<'_, '_>, name: &str) -> Option<String> {
+    node.attribute(name)
+        .and_then(value)
+        .or_else(|| value(&child_text(node, name)?))
+}
+
+/// Entries of an MSBuild list (`A; B;`), trimmed, without empty ones.
+fn list_entries(list: &str) -> impl Iterator<Item = &str> {
+    list.split(';').map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// The versions of both lists as one list, each once and sorted as text, so
+/// that a different order in the file is not a change.
+fn merge_versions(a: Option<&str>, b: Option<&str>) -> Option<String> {
+    let mut all: Vec<&str> = a.into_iter().chain(b).flat_map(list_entries).collect();
+    all.sort_unstable();
+    all.dedup();
+    (!all.is_empty()).then(|| all.join(";"))
 }
 
 /// Extracts package items from an MSBuild XML file.
@@ -98,23 +169,15 @@ fn parse_packages(xml: &str) -> Result<Vec<Package>, roxmltree::Error> {
             continue;
         };
         // `Update` adjusts an item declared elsewhere; it still names a package.
-        let Some(id) = node
+        let Some(ids) = node
             .attribute("Include")
             .or_else(|| node.attribute("Update"))
         else {
             continue;
         };
-        let id = id.trim();
-        if id.is_empty() {
-            continue;
-        }
 
-        let version = node
-            .attribute("Version")
-            .or_else(|| node.attribute("VersionOverride"))
-            .map(String::from)
-            .or_else(|| child_text(&node, "Version"))
-            .or_else(|| child_text(&node, "VersionOverride"));
+        // NuGet uses `VersionOverride` even if there is a `Version` next to it.
+        let version = metadata(&node, "VersionOverride").or_else(|| metadata(&node, "Version"));
 
         let own = node
             .attribute("Condition")
@@ -126,13 +189,42 @@ fn parse_packages(xml: &str) -> Result<Vec<Package>, roxmltree::Error> {
             .and_then(|p| p.attribute("Condition").map(|c| c.trim().to_string()))
             .unwrap_or_default();
 
-        out.push(Package {
-            kind,
-            id: id.to_string(),
-            version,
-            condition: format!("{group}|{own}"),
-            line: doc.text_pos_at(node.range().start).row,
-        });
+        // MSBuild reads `A;B` as two items with the same metadata. It splits
+        // first and decodes then, so `A%3BB` is one name.
+        let mut cut = false;
+        for entry in list_entries(ids) {
+            let expression = is_expression(entry);
+            // A `;` inside a function (`$(X.Replace(';', '.'))`) cuts it in
+            // two. No package name has these characters, so this is the rest.
+            if cut && !expression && entry.contains(['(', ')', '\'', '"', '`']) {
+                continue;
+            }
+            cut |= expression && entry.matches('(').count() > entry.matches(')').count();
+            let id = match expression {
+                true => entry.to_string(),
+                false => match value(entry) {
+                    Some(name) => name,
+                    None => continue,
+                },
+            };
+            let mut item = Package {
+                kind,
+                id,
+                expression,
+                version: version.clone(),
+                condition: format!("{group}|{own}"),
+                line: doc.text_pos_at(node.range().start).row,
+            };
+            if kind == PACKAGE_DOWNLOAD {
+                let same = out.iter_mut().find(|p: &&mut Package| key(p) == key(&item));
+                if let Some(same) = same {
+                    same.version = merge_versions(same.version.as_deref(), version.as_deref());
+                    continue;
+                }
+                item.version = merge_versions(None, version.as_deref());
+            }
+            out.push(item);
+        }
     }
     Ok(out)
 }
@@ -158,10 +250,13 @@ fn diff_packages(old: &[Package], new: Vec<Package>) -> Vec<Change> {
     changes
 }
 
-/// `1.2.3`, `1.2.3.4`, `1.2.3-beta.1`, `1.2.3+build`. Ranges (`[1.0,2.0)`),
-/// floating versions and MSBuild properties give `None`.
+/// `1.2.3`, `1.2.3.4`, `1.2.3-beta.1`, `1.2.3+build` and the exact form
+/// `[1.2.3]`. Ranges (`[1.0,2.0)`), floating versions and MSBuild properties
+/// give `None`.
 fn parse_version(v: &str) -> Option<([u64; 4], Option<String>)> {
-    let v = v.trim().split('+').next()?;
+    let v = v.trim();
+    let exact = v.strip_prefix('[').and_then(|v| v.strip_suffix(']'));
+    let v = exact.unwrap_or(v).trim().split('+').next()?;
     let (nums, pre) = match v.split_once('-') {
         Some((n, p)) => (n, Some(p.to_ascii_lowercase())),
         None => (v, None),
@@ -178,16 +273,65 @@ fn parse_version(v: &str) -> Option<([u64; 4], Option<String>)> {
     Some((out, pre))
 }
 
-/// Approximate version order: numeric parts first, a release sorts after its
-/// pre-releases, pre-release labels compare as text.
+/// Order of two pre-release identifiers (already lower-case), by SemVer 2.0:
+/// numbers compare as numbers and sort before text.
+fn compare_identifiers(a: &str, b: &str) -> Ordering {
+    let is_number = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    match (is_number(a), is_number(b)) {
+        (true, true) => {
+            // Compared as digits, so no number is too long.
+            let (a, b) = (a.trim_start_matches('0'), b.trim_start_matches('0'));
+            a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+        }
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        (false, false) => a.cmp(b),
+    }
+}
+
+/// Order of two pre-release labels: identifier by identifier; when one label
+/// is the beginning of the other, the shorter one is lower.
+fn compare_prerelease(a: &str, b: &str) -> Ordering {
+    let (mut a, mut b) = (a.split('.'), b.split('.'));
+    loop {
+        let order = match (a.next(), b.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => Ordering::Less,
+            (Some(_), None) => Ordering::Greater,
+            (Some(x), Some(y)) => compare_identifiers(x, y),
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
+    }
+}
+
+/// Version order as in NuGet: numeric parts first, a release sorts after its
+/// pre-releases, pre-release labels follow SemVer 2.0 and ignore case.
+///
+/// For lists (`[1.0];[2.0]`) the order is only clear when exactly one version
+/// was replaced by another.
 fn compare_versions(a: &str, b: &str) -> Option<Ordering> {
+    fn only_in<'a>(x: &'a str, y: &str) -> Vec<&'a str> {
+        list_entries(x)
+            .filter(|v| !list_entries(y).any(|w| w == *v))
+            .collect()
+    }
+    match (&only_in(a, b)[..], &only_in(b, a)[..]) {
+        ([], []) => Some(Ordering::Equal),
+        ([x], [y]) => compare_single_versions(x, y),
+        _ => None,
+    }
+}
+
+fn compare_single_versions(a: &str, b: &str) -> Option<Ordering> {
     let (an, ap) = parse_version(a)?;
     let (bn, bp) = parse_version(b)?;
     Some(an.cmp(&bn).then_with(|| match (&ap, &bp) {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Greater,
         (Some(_), None) => Ordering::Less,
-        (Some(x), Some(y)) => x.cmp(y),
+        (Some(x), Some(y)) => compare_prerelease(x, y),
     }))
 }
 
@@ -234,17 +378,15 @@ impl NugetPackages {
         let lower = id.to_lowercase();
         let allowed = self.allow.contains(&lower);
         let mut out: Vec<Verdict> = Vec::new();
-        let mut say = |severity: Severity,
-                       code: &'static str,
-                       subject: Option<String>,
-                       message: String| {
-            out.push(Verdict {
-                severity,
-                code,
-                subject,
-                message,
-            });
-        };
+        let mut say =
+            |severity: Severity, code: &'static str, subject: Option<String>, message: String| {
+                out.push(Verdict {
+                    severity,
+                    code,
+                    subject,
+                    message,
+                });
+            };
 
         // Identity: at most one of these applies; the first match wins.
         if self.block.contains(&lower) {
@@ -266,7 +408,16 @@ impl NugetPackages {
             );
         } else if let Change::Added(_) = change {
             let ver = describe(pkg.version.as_deref());
-            if allowed || known.contains(&lower) {
+            if pkg.expression && !allowed {
+                say(
+                    Severity::Warning,
+                    "nuget.unresolved-name",
+                    None,
+                    format!(
+                        "the package name `{id}`{ver} could not be determined, because MSBuild computes it: it was not compared with [nuget] block or with popular packages; check it before merging"
+                    ),
+                );
+            } else if allowed || known.contains(&lower) {
                 let (code, why) = if allowed {
                     ("nuget.new-allowed", "approved in [nuget] allow")
                 } else {
@@ -346,15 +497,22 @@ impl NugetPackages {
 
 /// IDs of every package referenced anywhere in the repository at the base
 /// commit. Used to tell "new to this repo" from "new to this project".
-fn packages_at_base(changes: &ChangeSet) -> Result<HashSet<String>> {
+/// `parsed` holds the files that have been read already, by path.
+fn packages_at_base(
+    changes: &ChangeSet,
+    parsed: &HashMap<&str, Vec<Package>>,
+) -> Result<HashSet<String>> {
     let mut known = HashSet::new();
-    for path in git::list_files(&changes.root, &changes.merge_base)? {
-        if !is_candidate(&path) {
-            continue;
-        }
-        let text = git::blob(&changes.root, &changes.merge_base, &path)?;
-        if let Ok(pkgs) = parse_packages(&text) {
-            known.extend(pkgs.into_iter().map(|p| p.id.to_lowercase()));
+    let mut add = |packages: &[Package]| {
+        known.extend(packages.iter().map(|p| p.id.to_lowercase()));
+    };
+    for path in changes.files_at_base().filter(|p| is_candidate(p)) {
+        match parsed.get(path) {
+            Some(packages) => add(packages),
+            None => {
+                let text = changes.read_old(path)?.unwrap_or_default();
+                add(&parse_packages(&text).unwrap_or_default());
+            }
         }
     }
     Ok(known)
@@ -364,12 +522,13 @@ impl Rule for NugetPackages {
     fn check(&self, changes: &ChangeSet) -> Result<Vec<Finding>> {
         let mut out = Vec::new();
         let mut per_file: Vec<(String, Vec<Change>)> = Vec::new();
+        let mut at_base: HashMap<&str, Vec<Package>> = HashMap::new();
 
         for file in &changes.files {
             if file.status == Status::Deleted || !is_candidate(&file.path) {
                 continue;
             }
-            let Some(text) = changes.read_new(&file.path) else {
+            let Some(text) = changes.read_new(&file.path)? else {
                 continue;
             };
             let new = match parse_packages(&text) {
@@ -400,6 +559,7 @@ impl Rule for NugetPackages {
                 }
             };
             let found = diff_packages(&old, new);
+            at_base.insert(&file.path, old);
             if !found.is_empty() {
                 per_file.push((file.path.clone(), found));
             }
@@ -410,7 +570,7 @@ impl Rule for NugetPackages {
             .iter()
             .any(|(_, found)| found.iter().any(|c| matches!(c, Change::Added(_))));
         let known = if any_added {
-            packages_at_base(changes)?
+            packages_at_base(changes, &at_base)?
         } else {
             HashSet::new()
         };
@@ -457,10 +617,30 @@ mod tests {
         parse_packages(xml).unwrap()
     }
 
+    #[test]
+    fn unescapes_like_msbuild() {
+        for (text, want) in [
+            ("%45vil%2EPkg", "Evil.Pkg"),
+            ("%4a%4A", "JJ"),
+            ("%2545", "%45"),
+            ("%E9%c3", "\u{e9}\u{c3}"),
+            ("100%", "100%"),
+            ("%4", "%4"),
+            ("%%41%G1%+1", "%A%G1%+1"),
+            ("%\u{e9}%\u{20ac}", "%\u{e9}%\u{20ac}"),
+            ("", ""),
+        ] {
+            assert_eq!(unescape(text), want, "{text}");
+        }
+        assert_eq!(value(" %20A.B%A0 ").as_deref(), Some("A.B"));
+        assert_eq!(value("%20"), None);
+    }
+
     fn pkg(id: &str, version: Option<&str>) -> Package {
         Package {
             kind: "PackageReference",
             id: id.to_string(),
+            expression: false,
             version: version.map(String::from),
             condition: String::new(),
             line: 1,
@@ -532,6 +712,70 @@ mod tests {
     }
 
     #[test]
+    fn splits_item_lists() {
+        let p = parse(
+            r#"<Project><ItemGroup>
+<PackageReference Include="A;B" Version="1.0" />
+<PackageReference Update=" C ; ; D;" Version="2.0" />
+</ItemGroup></Project>"#,
+        );
+        let got: Vec<_> = p
+            .iter()
+            .map(|p| (p.id.as_str(), p.version.as_deref(), p.line))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("A", Some("1.0"), 2),
+                ("B", Some("1.0"), 2),
+                ("C", Some("2.0"), 3),
+                ("D", Some("2.0"), 3),
+            ]
+        );
+    }
+
+    #[test]
+    fn version_override_wins_over_version() {
+        let p = parse(
+            r#"<Project><ItemGroup>
+<PackageReference Include="A" Version="1.0" VersionOverride="2.0" />
+<PackageReference Include="B" Version="1.0"><VersionOverride>2.0</VersionOverride></PackageReference>
+<PackageReference Include="C" VersionOverride="2.0"><Version>1.0</Version></PackageReference>
+<PackageReference Include="D" VersionOverride="2.0" />
+<PackageReference Include="E" Version="1.0" VersionOverride="" />
+</ItemGroup></Project>"#,
+        );
+        let got: Vec<_> = p.iter().map(|p| p.version.as_deref().unwrap()).collect();
+        assert_eq!(got, ["2.0", "2.0", "2.0", "2.0", "1.0"]);
+    }
+
+    #[test]
+    fn parses_package_downloads() {
+        let p = parse(
+            r#"<Project><ItemGroup>
+<PackageDownload Include="A" Version="[1.0]" />
+<PackageDownload Include="B" Version=" [2.0] ;[1.0]; " />
+<PackageDownload Include="b" Version="[3.0];[1.0]" />
+<PackageReference Include="B" Version="1.0" />
+</ItemGroup></Project>"#,
+        );
+        let got: Vec<_> = p
+            .iter()
+            .map(|p| (p.kind, p.id.as_str(), p.version.as_deref().unwrap(), p.line))
+            .collect();
+        // NuGet downloads every listed version, so items that name the same
+        // package are one entry.
+        assert_eq!(
+            got,
+            [
+                ("PackageDownload", "A", "[1.0]", 2),
+                ("PackageDownload", "B", "[1.0];[2.0];[3.0]", 3),
+                ("PackageReference", "B", "1.0", 5),
+            ]
+        );
+    }
+
+    #[test]
     fn rejects_malformed_xml() {
         assert!(parse_packages("<Project><ItemGroup></Project>").is_err());
     }
@@ -562,7 +806,9 @@ mod tests {
 
     #[test]
     fn same_package_under_another_condition_is_a_new_item() {
-        let old = parse(r#"<Project><ItemGroup><PackageReference Include="A" Version="1.0" /></ItemGroup></Project>"#);
+        let old = parse(
+            r#"<Project><ItemGroup><PackageReference Include="A" Version="1.0" /></ItemGroup></Project>"#,
+        );
         let new = parse(
             r#"<Project><ItemGroup Condition="'$(X)'=='1'"><PackageReference Include="A" Version="1.0" /></ItemGroup></Project>"#,
         );
@@ -583,6 +829,54 @@ mod tests {
     }
 
     #[test]
+    fn prerelease_labels_follow_semver() {
+        // Each version is lower than the next one. The first eight are the
+        // example from semver.org, section 11.
+        let ascending = [
+            "1.0.0-alpha",
+            "1.0.0-alpha.1",
+            "1.0.0-alpha.beta",
+            "1.0.0-beta",
+            "1.0.0-beta.2",
+            "1.0.0-beta.11",
+            "1.0.0-rc.1",
+            "1.0.0",
+            "2.0.0-beta.9",
+            "2.0.0-beta.10",
+            "2.0.0-beta.99999999999999999999",
+            "2.0.0-beta.100000000000000000000",
+        ];
+        for (i, a) in ascending.iter().enumerate() {
+            for (j, b) in ascending.iter().enumerate() {
+                assert_eq!(compare_versions(a, b), Some(i.cmp(&j)), "{a} vs {b}");
+            }
+        }
+        // Text is compared without regard to case, and has no numeric part.
+        let equal = Some(Ordering::Equal);
+        assert_eq!(compare_versions("1.0.0-RC.1", "1.0.0-rc.1"), equal);
+        assert_eq!(compare_versions("1.0.0-rc.01", "1.0.0-rc.1"), equal);
+        let greater = Some(Ordering::Greater);
+        assert_eq!(compare_versions("1.0.0-beta9", "1.0.0-beta10"), greater);
+    }
+
+    #[test]
+    fn compares_exact_ranges_and_version_lists() {
+        use Ordering::*;
+        assert_eq!(compare_versions("[2.0]", "[1.0]"), Some(Greater));
+        assert_eq!(compare_versions("[1.0.0]", "1.0.0"), Some(Equal));
+        // One version of a list was replaced: the order is clear.
+        assert_eq!(
+            compare_versions("[1.0];[3.0]", "[1.0];[2.0]"),
+            Some(Greater)
+        );
+        assert_eq!(compare_versions("[2.0];[1.0]", "[1.0];[4.0]"), Some(Less));
+        // Added, removed or several replaced: it is not.
+        assert_eq!(compare_versions("[1.0]", "[1.0];[2.0]"), None);
+        assert_eq!(compare_versions("[1.0];[2.0]", "[2.0]"), None);
+        assert_eq!(compare_versions("[1.0];[2.0]", "[3.0];[4.0]"), None);
+    }
+
+    #[test]
     fn unresolvable_versions_do_not_compare() {
         assert_eq!(compare_versions("1.*", "1.0"), None);
         assert_eq!(compare_versions("$(DapperVersion)", "1.0"), None);
@@ -594,7 +888,11 @@ mod tests {
 
     #[test]
     fn new_unknown_package_is_a_warning() {
-        let r = judged(&checker(&[], &[]), added("Contoso.Widgets", Some("1.0.0")), &[]);
+        let r = judged(
+            &checker(&[], &[]),
+            added("Contoso.Widgets", Some("1.0.0")),
+            &[],
+        );
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].severity, Severity::Warning);
         assert!(r[0].message.contains("new package `Contoso.Widgets` 1.0.0"));
@@ -613,7 +911,11 @@ mod tests {
 
     #[test]
     fn allowed_package_is_info_and_skips_lookalike_check() {
-        let r = judged(&checker(&["Newtonsoft.Jsonn"], &[]), added("newtonsoft.jsonn", Some("1.0")), &[]);
+        let r = judged(
+            &checker(&["Newtonsoft.Jsonn"], &[]),
+            added("newtonsoft.jsonn", Some("1.0")),
+            &[],
+        );
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].severity, Severity::Info);
         assert!(r[0].message.contains("approved"));
@@ -621,9 +923,15 @@ mod tests {
 
     #[test]
     fn lookalike_of_a_popular_package_is_a_warning() {
-        let r = judged(&checker(&[], &[]), added("Newtonsoft.Jsonn", Some("1.0.0")), &[]);
+        let r = judged(
+            &checker(&[], &[]),
+            added("Newtonsoft.Jsonn", Some("1.0.0")),
+            &[],
+        );
         assert_eq!(r[0].severity, Severity::Warning);
-        assert!(r[0].message.contains("looks like the popular package `Newtonsoft.Json`"));
+        assert!(r[0]
+            .message
+            .contains("looks like the popular package `Newtonsoft.Json`"));
     }
 
     #[test]
@@ -669,6 +977,11 @@ mod tests {
         assert_eq!(down[0].severity, Severity::Warning);
         assert!(down[0].message.contains("downgraded"));
 
+        let pre = judged(&c, changed("Dapper", "2.0.0-beta.9", "2.0.0-beta.10"), &[]);
+        assert_eq!(pre[0].code, "nuget.upgrade");
+        let pre = judged(&c, changed("Dapper", "2.0.0-beta.10", "2.0.0-beta.9"), &[]);
+        assert_eq!(pre[0].code, "nuget.downgrade");
+
         let prop = judged(&c, changed("Dapper", "2.1.0", "$(DapperVersion)"), &[]);
         assert_eq!(prop[0].severity, Severity::Info);
         assert!(prop[0].message.contains("changed"));
@@ -678,16 +991,29 @@ mod tests {
     fn findings_carry_codes() {
         let c = checker(&[], &[]);
         let code = |change: Change| judged(&c, change, &[])[0].code;
-        assert_eq!(code(added("Contoso.Widgets", Some("1.0"))), "nuget.new-package");
-        assert_eq!(code(added("Newtonsoft.Jsonn", Some("1.0"))), "nuget.lookalike-edit");
-        assert_eq!(code(added("Newtonsoft-Json", Some("1.0"))), "nuget.lookalike-separators");
+        assert_eq!(
+            code(added("Contoso.Widgets", Some("1.0"))),
+            "nuget.new-package"
+        );
+        assert_eq!(
+            code(added("Newtonsoft.Jsonn", Some("1.0"))),
+            "nuget.lookalike-edit"
+        );
+        assert_eq!(
+            code(added("Newtonsoft-Json", Some("1.0"))),
+            "nuget.lookalike-separators"
+        );
         assert_eq!(code(changed("Dapper", "2.1.0", "2.0.0")), "nuget.downgrade");
         assert_eq!(code(changed("Dapper", "2.0.0", "2.1.0")), "nuget.upgrade");
     }
 
     #[test]
     fn lookalike_subject_names_both_packages() {
-        let r = judged(&checker(&[], &[]), added("Newtonsoft.Jsonn", Some("1.0")), &[]);
+        let r = judged(
+            &checker(&[], &[]),
+            added("Newtonsoft.Jsonn", Some("1.0")),
+            &[],
+        );
         assert_eq!(
             r[0].subject.as_deref(),
             Some("Newtonsoft.Jsonn ~ Newtonsoft.Json")
@@ -711,7 +1037,11 @@ mod tests {
 
     #[test]
     fn floating_version_is_a_warning() {
-        let r = judged(&checker(&["Dapper"], &[]), added("Dapper", Some("2.*")), &[]);
+        let r = judged(
+            &checker(&["Dapper"], &[]),
+            added("Dapper", Some("2.*")),
+            &[],
+        );
         assert!(r.iter().any(|v| v.severity == Severity::Warning
             && v.code == "nuget.floating"
             && v.message.contains("floating version `2.*`")));

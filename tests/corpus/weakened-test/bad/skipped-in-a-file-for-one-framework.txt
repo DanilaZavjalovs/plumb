@@ -1,0 +1,26 @@
+The condition is around the whole file. Where the test exists, it is skipped.
+== before tests/PriceTests.cs
+#if !NET20
+public class PriceTests
+{
+    [Test]
+    public void Rounds()
+    {
+        Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+    }
+}
+#endif
+== after tests/PriceTests.cs
+#if !NET20
+public class PriceTests
+{
+    [Test]
+    [Ignore("flaky")]
+    public void Rounds()
+    {
+        Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+    }
+}
+#endif
+== expect
+error weakened-test.skipped tests/PriceTests.cs:5 | PriceTests.Rounds

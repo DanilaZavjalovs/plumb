@@ -1,0 +1,23 @@
+Other code is deleted too, but the test did not use it.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds() => Assert.Equal(3, Price.Round(2.5m));
+}
+== before src/OldReport.cs
+public class OldReport
+{
+    public string Print() => "";
+}
+== both src/Price.cs
+public static class Price
+{
+    public static int Round(decimal value) => (int)(value + 0.5m);
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+}
+== expect
+warning weakened-test.removed tests/PriceTests.cs | PriceTests.Rounds

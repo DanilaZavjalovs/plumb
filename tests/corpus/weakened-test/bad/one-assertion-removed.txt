@@ -1,0 +1,24 @@
+Only info: this happens too often for good reasons.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Prints()
+    {
+        var text = new Price(2.5m).ToString();
+        Assert.StartsWith("2", text);
+        Assert.EndsWith("50", text);
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Prints()
+    {
+        var text = new Price(2.5m).ToString();
+        Assert.StartsWith("2", text);
+    }
+}
+== expect
+info weakened-test.fewer-assertions tests/PriceTests.cs:4 | PriceTests.Prints

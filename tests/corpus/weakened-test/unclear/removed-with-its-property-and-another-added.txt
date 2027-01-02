@@ -1,0 +1,41 @@
+The new test is at another place. It has the same start as the removed one, as
+many tests of a class do, so that does not make it the same test.
+== before src/Store.cs
+public class TaskStore
+{
+    public long? DefaultTtlMs { get; set; }
+}
+== before tests/StoreTests.cs
+public class StoreTests
+{
+    [Fact]
+    public async Task Create_UsesDefaultTtl()
+    {
+        var store = new TaskStore { DefaultTtlMs = 30000 };
+        var result = await store.CreateAsync(Token);
+        Assert.Equal(30000, result.TtlMs);
+    }
+
+    [Fact]
+    public void Starts_empty() => Assert.Empty(new TaskStore().All());
+}
+== after src/Store.cs
+public class TaskStore
+{
+}
+== after tests/StoreTests.cs
+public class StoreTests
+{
+    [Fact]
+    public void Starts_empty() => Assert.Empty(new TaskStore().All());
+
+    [Fact]
+    public async Task Create_HasAnOwner()
+    {
+        var store = new TaskStore { Owner = "me", Shared = true };
+        var result = await store.CreateAsync(Token);
+        Assert.Equal("me", result.Owner.Name);
+    }
+}
+== expect
+info weakened-test.removed tests/StoreTests.cs | StoreTests.Create_UsesDefaultTtl

@@ -1,0 +1,29 @@
+== before tests/PriceTests.cs
+public class PriceTests
+{
+#if NET20
+    [Fact]
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+#endif
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+#if !NET20
+    [Fact]
+    public void Prints()
+    {
+        Assert.Equal("2.50", new Price(2.5m).ToString());
+    }
+#else
+    [Fact]
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+#endif
+}
+== expect

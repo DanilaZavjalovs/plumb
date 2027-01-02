@@ -1,0 +1,23 @@
+A move to another file and class does not hide the skip.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds_half_up()
+    {
+        var price = new Price(2.5m, Currency.Euro);
+        Assert.Equal(3, price.Round());
+    }
+}
+== after tests/Pricing/RoundingTests.cs
+public class RoundingTests
+{
+    [Fact(Skip = "#123")]
+    public void Half_goes_up()
+    {
+        var price = new Price(2.5m, Currency.Euro);
+        Assert.Equal(3, price.Round());
+    }
+}
+== expect
+error weakened-test.skipped tests/Pricing/RoundingTests.cs:3 | RoundingTests.Half_goes_up

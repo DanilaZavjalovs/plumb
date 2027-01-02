@@ -1,0 +1,25 @@
+It fails if `Equals` of the type is broken, so this may even be on purpose.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        var expected = new Price(3);
+        Assert.Equal(expected, new Price(2.5m).Round());
+        Assert.NotNull(expected);
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        var expected = new Price(3);
+        Assert.Equal(expected, expected);
+        Assert.NotNull(expected);
+    }
+}
+== expect
+warning weakened-test.always-true tests/PriceTests.cs:7 | PriceTests.Rounds

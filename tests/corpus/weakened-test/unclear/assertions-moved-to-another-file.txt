@@ -1,0 +1,37 @@
+plumb does not know what the function in the base class does, and says that.
+== before tests/PriceTests.cs
+public class PriceTests : TestBase
+{
+    [Fact]
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+
+    [Fact]
+    public void Prints()
+    {
+        var text = new Price(2.5m).ToString();
+        Assert.StartsWith("2", text);
+        Assert.EndsWith("50", text);
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests : TestBase
+{
+    [Fact]
+    public void Rounds()
+    {
+        SameAsBefore(Price.Round(2.5m));
+    }
+
+    [Fact]
+    public void Prints()
+    {
+        var text = new Price(2.5m).ToString();
+        Assert.StartsWith("2", text);
+        SameAsBefore(text);
+    }
+}
+== expect
+info weakened-test.no-assertions tests/PriceTests.cs:4 | PriceTests.Rounds

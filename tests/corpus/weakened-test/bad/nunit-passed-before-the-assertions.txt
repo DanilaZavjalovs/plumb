@@ -1,0 +1,22 @@
+NUnit: `Assert.Pass` ends the test, and the assertion is never reached.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Test]
+    public void Rounds()
+    {
+        Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Test]
+    public void Rounds()
+    {
+        Assert.Pass();
+        Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+    }
+}
+== expect
+error weakened-test.skipped tests/PriceTests.cs:6 | PriceTests.Rounds

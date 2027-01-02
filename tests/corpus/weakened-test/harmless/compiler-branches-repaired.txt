@@ -1,0 +1,37 @@
+Only the old version cannot be read whole, and what was left out has nothing to
+do with tests. The test in the other `#else` is in both.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+#if NET20
+    public void Helper() {
+#else
+    public void Helper() {
+#endif
+    }
+
+#if NET20
+#else
+    [Fact]
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+#endif
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    public void Helper() {
+    }
+
+#if NET20
+#else
+    [Fact]
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+#endif
+}
+== expect

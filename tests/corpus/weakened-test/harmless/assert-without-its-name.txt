@@ -1,0 +1,26 @@
+== before tests/PriceTests.cs
+using Xunit;
+
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+        Assert.Equal(2, Price.Round(2.4m));
+    }
+}
+== after tests/PriceTests.cs
+using Xunit;
+using static Xunit.Assert;
+
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        Equal(3, Price.Round(2.5m));
+        Equal(2, Price.Round(2.4m));
+    }
+}
+== expect

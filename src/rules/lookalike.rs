@@ -174,8 +174,8 @@ fn edit_distance(a: &[char], b: &[char]) -> usize {
     for (i, row) in d.iter_mut().enumerate() {
         row[0] = i;
     }
-    for j in 0..=m {
-        d[0][j] = j;
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j;
     }
     for i in 1..=n {
         for j in 1..=m {
@@ -256,10 +256,8 @@ mod tests {
 
     #[test]
     fn extra_ids_from_the_policy_are_matched_and_exempt() {
-        let l = Lookalikes::bundled().with_extra(&[
-            "Contoso.Internal.Pricing".to_string(),
-            "  ".to_string(),
-        ]);
+        let l = Lookalikes::bundled()
+            .with_extra(&["Contoso.Internal.Pricing".to_string(), "  ".to_string()]);
         // The internal package itself is fine; an imitation is not.
         assert_eq!(l.find("Contoso.Internal.Pricing"), None);
         assert_eq!(

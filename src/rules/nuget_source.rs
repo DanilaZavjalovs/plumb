@@ -5,7 +5,8 @@
 //!
 //! | situation                                              | severity |
 //! |--------------------------------------------------------|----------|
-//! | in the policy's `[nuget] allowed_sources`              | info     |
+//! | in the policy's `[nuget] allowed_sources` (the message | info     |
+//! | still says when it is plain `http://`)                 |          |
 //! | not in `allowed_sources` while that list is set        | error    |
 //! | plain `http://` (other than localhost)                 | error    |
 //! | local or network folder                                | warning  |
@@ -53,9 +54,7 @@ fn is_nuget_config(path: &str) -> bool {
 
 /// Sources are compared case-insensitively, ignoring trailing separators.
 fn normalize_source(url: &str) -> String {
-    url.trim()
-        .trim_end_matches(|c: char| c == '/' || c == '\\')
-        .to_lowercase()
+    url.trim().trim_end_matches(['/', '\\']).to_lowercase()
 }
 
 /// `%NAME%` is expanded by NuGet from the environment, so it holds no secret.
@@ -65,10 +64,7 @@ fn is_placeholder(value: &str) -> bool {
 
 /// Host part of `rest` (a URL without its scheme): no user info, no port.
 fn host_of(rest: &str) -> &str {
-    let authority = rest
-        .split(|c: char| c == '/' || c == '?' || c == '#')
-        .next()
-        .unwrap_or("");
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     let authority = authority.rsplit('@').next().unwrap_or(authority);
     if let Some(inner) = authority.strip_prefix('[') {
         return inner.split(']').next().unwrap_or("");
@@ -156,10 +152,17 @@ impl NugetSources {
     fn judge_source(&self, url: &str) -> (Severity, &'static str, String) {
         let shown = redact(url);
         if self.allowed.contains(&normalize_source(url)) {
+            let caution = if is_insecure(url) {
+                ", but it uses plain http: packages can be tampered with in transit"
+            } else {
+                ""
+            };
             (
                 Severity::Info,
                 "source.new-allowed",
-                format!("new package source `{shown}` (approved in [nuget] allowed_sources)"),
+                format!(
+                    "new package source `{shown}` (approved in [nuget] allowed_sources){caution}"
+                ),
             )
         } else if !self.allowed.is_empty() {
             (
@@ -244,7 +247,7 @@ impl Rule for NugetSources {
             if file.status == Status::Deleted || !is_nuget_config(&file.path) {
                 continue;
             }
-            let Some(text) = changes.read_new(&file.path) else {
+            let Some(text) = changes.read_new(&file.path)? else {
                 continue;
             };
             let new = match parse_config(&text) {
@@ -382,7 +385,10 @@ mod tests {
             redact("https://user:pw@feed.example.com/v3/index.json"),
             "https://***@feed.example.com/v3/index.json"
         );
-        assert_eq!(redact("https://feed.example.com/a@b"), "https://feed.example.com/a@b");
+        assert_eq!(
+            redact("https://feed.example.com/a@b"),
+            "https://feed.example.com/a@b"
+        );
         assert_eq!(redact(r"C:\feeds"), r"C:\feeds");
     }
 
@@ -399,7 +405,10 @@ mod tests {
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].severity, Severity::Warning);
         assert_eq!(f[0].code, "source.new");
-        assert_eq!(f[0].subject.as_deref(), Some("https://pkgs.example.com/v3/index.json"));
+        assert_eq!(
+            f[0].subject.as_deref(),
+            Some("https://pkgs.example.com/v3/index.json")
+        );
     }
 
     #[test]
@@ -422,6 +431,20 @@ mod tests {
     }
 
     #[test]
+    fn an_allowed_http_source_is_info_but_called_insecure() {
+        let r = rule(&["http://feed.example.com/v3", "http://localhost:5000/v3"]);
+        let new = config_with(&["http://feed.example.com/v3/", "http://localhost:5000/v3"]);
+        let f = r.compare("nuget.config", &Parsed::default(), &new);
+        assert_eq!(f.len(), 2);
+        for finding in &f {
+            assert_eq!(finding.code, "source.new-allowed");
+            assert_eq!(finding.severity, Severity::Info);
+        }
+        assert!(f[0].message.contains("plain http"), "{}", f[0].message);
+        assert!(!f[1].message.contains("plain http"), "{}", f[1].message);
+    }
+
+    #[test]
     fn allowed_sources_policy() {
         let old = Parsed::default();
         let new = config_with(&[
@@ -439,7 +462,12 @@ mod tests {
     #[test]
     fn duplicate_new_sources_are_reported_once() {
         let new = config_with(&["https://a.example.com/v3", "https://A.example.com/v3/"]);
-        assert_eq!(rule(&[]).compare("nuget.config", &Parsed::default(), &new).len(), 1);
+        assert_eq!(
+            rule(&[])
+                .compare("nuget.config", &Parsed::default(), &new)
+                .len(),
+            1
+        );
     }
 
     #[test]

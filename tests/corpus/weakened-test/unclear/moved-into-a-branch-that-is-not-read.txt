@@ -1,0 +1,38 @@
+It looks like the test is gone, but its name is in the part that was not read.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Zero()
+    {
+        Assert.Equal(0, Price.Round(0));
+    }
+
+    [Fact]
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+}
+== after tests/PriceTests.cs
+#if NET20
+public class PriceTests : OldTests
+{
+#else
+public class PriceTests
+{
+    [Fact]
+    public void Zero()
+    {
+        Assert.Equal(0, Price.Round(0));
+    }
+#endif
+
+    [Fact]
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+}
+== expect
+warning weakened-test.unparsed tests/PriceTests.cs:4

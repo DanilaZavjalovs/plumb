@@ -1,0 +1,32 @@
+== before tests/PriceTests.cs
+using NUnit.Framework;
+
+namespace Shop.Tests
+{
+    [TestFixture]
+    public class PriceTests
+    {
+        [Test]
+        public void Rounds_half_up()
+        {
+            Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+        }
+    }
+}
+== after tests/PriceTests.cs
+using NUnit.Framework;
+
+namespace Shop.Tests
+{
+    [TestFixture]
+    public class PriceTests
+    {
+        [Test, NUnit.Framework.Ignore("TODO")]
+        public void Rounds_half_up()
+        {
+            Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+        }
+    }
+}
+== expect
+error weakened-test.skipped tests/PriceTests.cs:8 | PriceTests.Rounds_half_up

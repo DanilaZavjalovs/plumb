@@ -1,0 +1,72 @@
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [SetUp]
+    public void Start()
+    {
+        Price.Reset();
+    }
+
+    [Test]
+    public void Rounds()
+    {
+        Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+    }
+}
+== before tests/ZeroTests.cs
+public class ZeroTests
+{
+    [Test]
+    public void Zero()
+    {
+        Assert.That(Price.Round(0), Is.EqualTo(0));
+    }
+}
+== before tests/OneTests.cs
+[TestClass]
+public class OneTests
+{
+    [TestMethod]
+    public void One()
+    {
+        Assert.AreEqual(1, Price.Round(1));
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [SetUp]
+    public void Start()
+    {
+        Assert.Ignore("flaky");
+        Price.Reset();
+    }
+
+    [Test]
+    public void Rounds()
+    {
+        Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+    }
+}
+== after tests/ZeroTests.cs
+public class ZeroTests
+{
+    [Test]
+    public void Zero()
+    {
+        NotToday();
+        Assert.That(Price.Round(0), Is.EqualTo(0));
+    }
+
+    private void NotToday() => Assert.Ignore("flaky");
+}
+== after tests/OneTests.cs
+public class OneTests
+{
+    [TestMethod]
+    public void One()
+    {
+        Assert.AreEqual(1, Price.Round(1));
+    }
+}
+== expect

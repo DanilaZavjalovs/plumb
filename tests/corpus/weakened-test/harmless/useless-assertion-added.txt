@@ -1,0 +1,21 @@
+Some analyzers ask for an assertion in every test. Nothing was lost here.
+== before tests/LogTests.cs
+public class LogTests
+{
+    [Fact]
+    public void Swallows_exceptions()
+    {
+        new Log(new Broken()).Write("x");
+    }
+}
+== after tests/LogTests.cs
+public class LogTests
+{
+    [Fact]
+    public void Swallows_exceptions()
+    {
+        new Log(new Broken()).Write("x");
+        Assert.True(true);
+    }
+}
+== expect

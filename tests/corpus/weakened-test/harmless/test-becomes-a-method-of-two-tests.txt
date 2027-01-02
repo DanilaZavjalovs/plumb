@@ -1,0 +1,28 @@
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Round_trip()
+    {
+        var culture = CultureInfo.InvariantCulture;
+        var text = new Price(2.5m).ToString(culture);
+        Assert.Equal(2.5m, Price.Parse(text, culture).Value);
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Round_trip_in_english() => Round_trip("en-GB");
+
+    [Fact]
+    public void Round_trip_in_german() => Round_trip("de-DE");
+
+    private static void Round_trip(string name)
+    {
+        var culture = CultureInfo.GetCultureInfo(name);
+        var text = new Price(2.5m).ToString(culture);
+        Assert.Equal(2.5m, Price.Parse(text, culture).Value);
+    }
+}
+== expect

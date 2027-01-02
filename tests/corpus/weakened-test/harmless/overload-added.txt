@@ -1,0 +1,18 @@
+The new overload is skipped, the old test is not.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds() => Assert.Equal(3, Price.Round(2.5m));
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Theory(Skip = "no data yet")]
+    [MemberData(nameof(Values))]
+    public void Rounds(decimal value) => Assert.Equal(3, Price.Round(value));
+
+    [Fact]
+    public void Rounds() => Assert.Equal(3, Price.Round(2.5m));
+}
+== expect

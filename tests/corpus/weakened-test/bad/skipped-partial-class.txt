@@ -1,0 +1,24 @@
+The attribute is on the other part of the class.
+== before tests/PriceTests.cs
+public partial class PriceTests
+{
+    [Test]
+    public void Rounds() => Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+}
+partial class PriceTests
+{
+    private const decimal Half = 0.5m;
+}
+== after tests/PriceTests.cs
+public partial class PriceTests
+{
+    [Test]
+    public void Rounds() => Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+}
+[Ignore("slow")]
+partial class PriceTests
+{
+    private const decimal Half = 0.5m;
+}
+== expect
+error weakened-test.skipped tests/PriceTests.cs:6 | PriceTests

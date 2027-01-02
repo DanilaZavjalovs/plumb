@@ -1,0 +1,24 @@
+The call is the first thing that the test does, so it always ends there.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Test]
+    public void Rounds()
+    {
+        var price = new Price(2.5m);
+        Assert.That(price.Round(), Is.EqualTo(3));
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Test]
+    public void Rounds()
+    {
+        Assert.Ignore("does not work on the build server");
+        var price = new Price(2.5m);
+        Assert.That(price.Round(), Is.EqualTo(3));
+    }
+}
+== expect
+error weakened-test.skipped tests/PriceTests.cs:6 | PriceTests.Rounds

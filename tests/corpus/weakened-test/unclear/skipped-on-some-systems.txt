@@ -1,0 +1,23 @@
+MSTest and NUnit: where the tests run decides.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [TestMethod]
+    public void Rounds() => Assert.AreEqual(3, Price.Round(2.5m));
+
+    [Test]
+    public void Zero() => Assert.AreEqual(0, Price.Round(0));
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [TestMethod]
+    [OSCondition(OperatingSystems.Windows)]
+    public void Rounds() => Assert.AreEqual(3, Price.Round(2.5m));
+
+    [Test, Platform(Exclude = "Linux")]
+    public void Zero() => Assert.AreEqual(0, Price.Round(0));
+}
+== expect
+warning weakened-test.skipped-conditionally tests/PriceTests.cs:4 | PriceTests.Rounds
+warning weakened-test.skipped-conditionally tests/PriceTests.cs:7 | PriceTests.Zero

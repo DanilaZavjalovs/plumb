@@ -1,0 +1,22 @@
+Seen in Serilog: the test is about an exception that must not reach it.
+== before tests/LogTests.cs
+public class LogTests
+{
+    [Fact]
+    public void Swallows_exceptions()
+    {
+        new Log(new Broken()).Write("x");
+
+        Assert.True(true, "No exception reached the caller");
+    }
+}
+== after tests/LogTests.cs
+public class LogTests
+{
+    [Fact]
+    public void Swallows_exceptions()
+    {
+        new Log(new Broken()).Write("x");
+    }
+}
+== expect

@@ -1,0 +1,34 @@
+FluentAssertions and Shouldly.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        Price.Round(2.5m).Should().Be(3);
+    }
+
+    [Fact]
+    public void Is_valid()
+    {
+        Price.Parse("2.50").IsValid.ShouldBeTrue();
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        true.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Is_valid()
+    {
+        true.ShouldBeTrue();
+    }
+}
+== expect
+error weakened-test.always-true tests/PriceTests.cs:6 | PriceTests.Rounds
+error weakened-test.always-true tests/PriceTests.cs:12 | PriceTests.Is_valid

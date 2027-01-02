@@ -1,0 +1,17 @@
+A new test makes nothing weaker, even if it does not run yet.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds() => Assert.Equal(3, Price.Round(2.5m));
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds() => Assert.Equal(3, Price.Round(2.5m));
+
+    [Fact(Skip = "needs the new service")]
+    public void Converts_currencies() => Assert.Equal(1.1m, Rates.Get("EUR", "USD"));
+}
+== expect

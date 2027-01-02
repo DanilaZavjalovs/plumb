@@ -1,0 +1,32 @@
+Each branch opens the class, and one brace closes it. Only one of them can be
+read then. The other one has not changed, so there is nothing to say about it.
+== before tests/PriceTests.cs
+#if NET20
+public class PriceTests : OldTests
+{
+#else
+public class PriceTests
+{
+#endif
+    [Fact]
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+}
+== after tests/PriceTests.cs
+#if NET20
+public class PriceTests : OldTests
+{
+#else
+public class PriceTests
+{
+#endif
+    [Fact(Skip = "flaky")]
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+}
+== expect
+error weakened-test.skipped tests/PriceTests.cs:8 | PriceTests.Rounds

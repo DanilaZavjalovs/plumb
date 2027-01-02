@@ -1,0 +1,35 @@
+`Ignore` also belongs to serializers and mappers.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Maps()
+    {
+        var map = new Map<Price>();
+        Assert.Equal(3, map.Apply(new Row()).Value);
+    }
+
+    public class Row
+    {
+        public int Value { get; set; }
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Maps()
+    {
+        var map = new Map<Price>().Ignore(x => x.Skip);
+        Assert.Equal(3, map.Apply(new Row()).Value);
+    }
+
+    [Ignore]
+    public class Row
+    {
+        [Ignore]
+        public int Skip { get; set; }
+        public int Value { get; set; }
+    }
+}
+== expect

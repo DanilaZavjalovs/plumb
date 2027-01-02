@@ -1,0 +1,36 @@
+One of the tests was skipped before; the other keeps running.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds_half_up()
+    {
+        var price = new Price(2.5m, Currency.Euro);
+        Assert.Equal(3, price.Round());
+    }
+
+    [Fact(Skip = "slow")]
+    public void Prints()
+    {
+        var printer = new Printer(new Price(2.5m, Currency.Euro));
+        Assert.Equal("2.50 EUR", printer.Text);
+    }
+}
+== after tests/Pricing/RoundingTests.cs
+public class RoundingTests
+{
+    [Fact]
+    public void Rounds_half_up()
+    {
+        var price = new Price(2.5m, Currency.Euro);
+        Assert.Equal(3, price.Round());
+    }
+
+    [Fact(Skip = "slow")]
+    public void Prints()
+    {
+        var printer = new Printer(new Price(2.5m, Currency.Euro));
+        Assert.Equal("2.50 EUR", printer.Text);
+    }
+}
+== expect

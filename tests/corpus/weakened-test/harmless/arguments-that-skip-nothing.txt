@@ -1,0 +1,19 @@
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds() => Assert.Equal(3, Price.Round(2.5m));
+
+    [TestCase(1)]
+    public void Keeps(int value) => Assert.That(Price.Round(value), Is.EqualTo(value));
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact(Skip = null, Timeout = 500)]
+    public void Rounds() => Assert.Equal(3, Price.Round(2.5m));
+
+    [TestCase(1, Explicit = false, Description = "whole numbers")]
+    public void Keeps(int value) => Assert.That(Price.Round(value), Is.EqualTo(value));
+}
+== expect

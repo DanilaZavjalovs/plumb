@@ -1,0 +1,29 @@
+`[AutoData]` runs the other test once, so it cannot stand for this one.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.Round(2.5m));
+    }
+
+    [Fact]
+    public void Rounds_down()
+    {
+        Assert.Equal(2, Price.Round(2.4m));
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Theory]
+    [AutoData]
+    public void Rounds(decimal value)
+    {
+        Assert.Equal(Price.Round(value), Price.Round(value));
+        Assert.NotEqual(0, Price.Round(value));
+    }
+}
+== expect
+warning weakened-test.removed tests/PriceTests.cs | PriceTests.Rounds_down

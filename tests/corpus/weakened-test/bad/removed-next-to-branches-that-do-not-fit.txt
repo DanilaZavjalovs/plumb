@@ -1,0 +1,46 @@
+Two versions of the start of a method, as in Newtonsoft.Json. All other branches
+are still read.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+#if NET20
+    protected PriceTests()
+#else
+    [SetUp]
+    protected void TestSetup()
+#endif
+    {
+        Price.Reset();
+    }
+
+#if NET20
+    [Test]
+    public void Old() { Assert.That(Price.Old(1), Is.EqualTo(1)); }
+#else
+    [Test]
+    public void Rounds()
+    {
+        Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+    }
+#endif
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+#if NET20
+    protected PriceTests()
+#else
+    [SetUp]
+    protected void TestSetup()
+#endif
+    {
+        Price.Reset();
+    }
+
+#if NET20
+    [Test]
+    public void Old() { Assert.That(Price.Old(1), Is.EqualTo(1)); }
+#endif
+}
+== expect
+warning weakened-test.removed tests/PriceTests.cs | PriceTests.Rounds

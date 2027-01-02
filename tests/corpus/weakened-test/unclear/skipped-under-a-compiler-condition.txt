@@ -1,0 +1,57 @@
+Only some builds skip these tests. Seen in Newtonsoft.Json, which has many.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Test]
+    public void Rounds()
+    {
+        Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+    }
+
+    [Fact]
+    public void Zero()
+    {
+        Assert.Equal(0, Price.Round(0));
+    }
+
+    [Test]
+    public void Prints()
+    {
+        Assert.That(new Price(2.5m).ToString(), Is.EqualTo("2.50"));
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Test]
+#if NET20
+    [Ignore("not on .NET 2.0")]
+#endif
+    public void Rounds()
+    {
+        Assert.That(Price.Round(2.5m), Is.EqualTo(3));
+    }
+
+#if NET20
+    [Fact(Skip = "not on .NET 2.0")]
+#else
+    [Fact]
+#endif
+    public void Zero()
+    {
+        Assert.Equal(0, Price.Round(0));
+    }
+
+    [Test]
+    public void Prints()
+    {
+#if NET20
+        Assert.Ignore();
+#endif
+        Assert.That(new Price(2.5m).ToString(), Is.EqualTo("2.50"));
+    }
+}
+== expect
+warning weakened-test.skipped-conditionally tests/PriceTests.cs:5 | PriceTests.Rounds
+warning weakened-test.skipped-conditionally tests/PriceTests.cs:13 | PriceTests.Zero
+warning weakened-test.skipped-conditionally tests/PriceTests.cs:26 | PriceTests.Prints

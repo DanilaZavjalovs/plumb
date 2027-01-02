@@ -1,0 +1,55 @@
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Returns()
+    {
+        var price = Price.Round(2.5m);
+        Assert.Equal(3, price);
+    }
+
+    [Fact]
+    public void Never()
+    {
+        Assert.Equal(0, Price.Round(0));
+    }
+
+    [Fact]
+    public void Caught()
+    {
+        Assert.Equal(1, Price.Round(1));
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Returns()
+    {
+        var price = Price.Round(2.5m);
+        return;
+        Assert.Equal(3, price);
+    }
+
+    [Fact]
+    public void Never()
+    {
+        if (false)
+        {
+            Assert.Equal(0, Price.Round(0));
+        }
+    }
+
+    [Fact]
+    public void Caught()
+    {
+        try
+        {
+            Assert.Equal(1, Price.Round(1));
+        }
+        catch (Exception)
+        {
+        }
+    }
+}
+== expect

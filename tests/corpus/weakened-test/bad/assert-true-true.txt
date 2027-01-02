@@ -1,0 +1,23 @@
+The classic: the assertion is still there, but it checks nothing.
+== before tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        var price = Price.Round(2.5m);
+        Assert.Equal(3, price);
+    }
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+    [Fact]
+    public void Rounds()
+    {
+        var price = Price.Round(2.5m);
+        Assert.True(true);
+    }
+}
+== expect
+error weakened-test.always-true tests/PriceTests.cs:7 | PriceTests.Rounds

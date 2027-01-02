@@ -1,0 +1,30 @@
+== before tests/PriceTests.cs
+public class PriceTests
+{
+#if NET20
+    [Fact]
+    public void Old_rounding()
+    {
+        Assert.Equal(2, Price.Round(2.5m));
+    }
+#else
+    [Fact]
+    public void Rounds()
+    {
+        Assert.Equal(3, Price.RoundUp(2.5m, digits: 0));
+    }
+#endif
+}
+== after tests/PriceTests.cs
+public class PriceTests
+{
+#if NET20
+    [Fact]
+    public void Old_rounding()
+    {
+        Assert.Equal(2, Price.Round(2.5m));
+    }
+#endif
+}
+== expect
+warning weakened-test.removed tests/PriceTests.cs | PriceTests.Rounds

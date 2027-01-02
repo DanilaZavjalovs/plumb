@@ -1,0 +1,58 @@
+The property has a new name and another type, and so has its test. Less than
+three quarters of the test are the same.
+== before src/Store.cs
+public class TaskStore
+{
+    public long? DefaultTtlMs { get; set; }
+    public long? DefaultIntervalMs { get; set; }
+}
+== before tests/StoreTests.cs
+public class StoreTests
+{
+    [Fact]
+    public async Task Create_UsesDefaultInterval()
+    {
+        var store = new TaskStore { DefaultIntervalMs = 100 };
+        var result = await store.CreateAsync(Token);
+        Assert.Equal(100, result.IntervalMs);
+    }
+
+    [Fact]
+    public async Task Create_UsesDefaultTtl()
+    {
+        var store = new TaskStore { DefaultTtlMs = 30000 };
+        var result = await store.CreateAsync(Token);
+        Assert.Equal(30000, result.TtlMs);
+    }
+
+    [Fact]
+    public void Starts_empty() => Assert.Empty(new TaskStore().All());
+}
+== after src/Store.cs
+public class TaskStore
+{
+    public TimeSpan? DefaultTimeToLive { get; set; }
+    public long? DefaultIntervalMs { get; set; }
+}
+== after tests/StoreTests.cs
+public class StoreTests
+{
+    [Fact]
+    public async Task Create_UsesDefaultInterval()
+    {
+        var store = new TaskStore { DefaultIntervalMs = 100 };
+        var result = await store.CreateAsync(Token);
+        Assert.Equal(100, result.IntervalMs);
+    }
+
+    [Fact]
+    public async Task Create_UsesDefaultTimeToLive()
+    {
+        var store = new TaskStore { DefaultTimeToLive = TimeSpan.FromSeconds(30) };
+        var result = await store.CreateAsync(Token);
+        Assert.Equal(TimeSpan.FromSeconds(30), result.TimeToLive);
+    }
+
+    [Fact]
+    public void Starts_empty() => Assert.Empty(new TaskStore().All());
+}
