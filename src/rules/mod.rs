@@ -6,6 +6,7 @@ mod nuget_source;
 mod policy_change;
 mod protected_paths;
 mod risky_files;
+mod version_only;
 mod weakened_test;
 
 use crate::finding::Finding;
@@ -31,6 +32,7 @@ const CODES: &[(&str, &[&str])] = &[
             "risky-file",
             "risky-file.ignored",
             "risky-file.newly-ignored",
+            "risky-file.version-only",
         ],
     ),
     ("protected-path", &["protected-path"]),

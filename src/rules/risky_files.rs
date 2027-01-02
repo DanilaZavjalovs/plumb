@@ -1,6 +1,9 @@
 //! Rule `risky-file`: changes to files that control the build, CI, packages
 //! or the permissions of an agent.
 //!
+//! If only versions were changed in it, as by a bot, that is the warning
+//! `risky-file.version-only`, see [`version_only`].
+//!
 //! Such a file can also be ignored by git: agents and tools still read it,
 //! but no diff and no review shows it. Whether the change created it cannot
 //! be proven, a developer may have had it for months, so an ignored file is
@@ -11,9 +14,9 @@
 //! | the ignore rule itself was added by the change  | `risky-file.newly-ignored` | warning  |
 //! | any other ignored file                          | `risky-file.ignored`       | info     |
 
-use super::Rule;
+use super::{version_only, Rule};
 use crate::finding::{Finding, Severity};
-use crate::git::{self, ChangeSet, IgnoreRule};
+use crate::git::{self, ChangeSet, ChangedFile, IgnoreRule, Status};
 use anyhow::Result;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -324,6 +327,24 @@ fn check_ignored(changes: &ChangeSet) -> Result<Vec<Finding>> {
     Ok(out)
 }
 
+/// The versions, if nothing else was changed in the file. If plumb cannot read
+/// it or is not sure, the file counts as any other risky file, so nothing is
+/// lost.
+fn only_versions(changes: &ChangeSet, file: &ChangedFile, p: &Pattern) -> Option<String> {
+    let path = &file.path;
+    // With a filter git can have another file than the one on disk.
+    if file.status != Status::Modified || file.repository || changes.filtered.contains_key(path) {
+        return None;
+    }
+    let old = changes.read_old(path).ok()??;
+    let on_disk = changes.root.join(path).symlink_metadata();
+    if on_disk.is_ok_and(|m| !m.is_file()) {
+        return None;
+    }
+    let new = changes.read_new(path).ok()??;
+    version_only::describe(p.path, path, &old, &new)
+}
+
 pub struct RiskyFiles;
 
 impl Rule for RiskyFiles {
@@ -337,14 +358,21 @@ impl Rule for RiskyFiles {
                     .into_iter()
                     .flatten()
                     .find_map(|path| find_pattern(&path).map(|p| (path, p)))?;
+                let (code, severity, message) = match only_versions(changes, file, p) {
+                    Some(versions) => (
+                        "risky-file.version-only",
+                        Severity::Warning,
+                        format!("file modified, but only versions were changed: {versions}"),
+                    ),
+                    None => (
+                        "risky-file",
+                        p.severity,
+                        format!("file {}: {}", file.status.verb(), p.why),
+                    ),
+                };
+                let subject = Some(p.path.to_string());
                 Some(Finding::new(
-                    RULE,
-                    "risky-file",
-                    p.severity,
-                    path,
-                    None,
-                    Some(p.path.to_string()),
-                    format!("file {}: {}", file.status.verb(), p.why),
+                    RULE, code, severity, path, None, subject, message,
                 ))
             })
             .collect();

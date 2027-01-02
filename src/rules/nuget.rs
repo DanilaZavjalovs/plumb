@@ -84,7 +84,7 @@ fn is_candidate(path: &str) -> bool {
     is_one_of(project, &PROJECTS) || is_one_of(&path, &[".props", ".targets"])
 }
 
-fn item_kind(tag: &str) -> Option<&'static str> {
+pub(super) fn item_kind(tag: &str) -> Option<&'static str> {
     ITEM_KINDS.into_iter().find(|k| k.eq_ignore_ascii_case(tag))
 }
 
@@ -311,7 +311,7 @@ fn compare_prerelease(a: &str, b: &str) -> Ordering {
 ///
 /// For lists (`[1.0];[2.0]`) the order is only clear when exactly one version
 /// was replaced by another.
-fn compare_versions(a: &str, b: &str) -> Option<Ordering> {
+pub(super) fn compare_versions(a: &str, b: &str) -> Option<Ordering> {
     fn only_in<'a>(x: &'a str, y: &str) -> Vec<&'a str> {
         list_entries(x)
             .filter(|v| !list_entries(y).any(|w| w == *v))

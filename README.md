@@ -256,6 +256,48 @@ Limits you should know about:
   exit code 2.
 - A mark such as `assume-unchanged` is not looked for in a nested repository.
 
+### `risky-file` in detail
+
+A change of a risky file is an error. It is a warning for agent instructions
+(`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`), `.cursor/`,
+`.windsurf/`, `.vscode/settings.json`, `.devcontainer/`, `.yarnrc.yml`,
+`global.json`, git hooks and `.gitmodules`, and info for
+`Directory.Packages.props`.
+
+If only versions were changed in one of these files, as a bot does it, the error
+becomes the warning `risky-file.version-only`:
+
+| File | May change |
+|---|---|
+| workflows and local actions | the reference of an action: a commit to another commit, a version to another version, anything to a commit. The comment behind it may only get another version |
+| `.config/dotnet-tools.json` | `version` of a tool |
+| `Directory.Build.props`, `Directory.Build.targets` | versions of packages, and of the project itself (`Version`, `VersionPrefix`, `VersionSuffix` and the like) |
+
+The rest of the file has to be the same. It stays an error if
+
+- it is another action or another owner,
+- a commit becomes a tag or a branch, or a version becomes a branch: these can
+  be moved to other code,
+- the new version is lower than the old one,
+- the new version is not plainly a version, such as `1.*` or `$(Foo)`,
+- anything else was changed, or plumb is not sure.
+
+**plumb does not check whom a commit belongs to.** It has no network, and GitHub
+also runs `actions/checkout@<commit>` if the commit is from a fork of that
+repository. The comment behind it can name any version. The message says so each
+time. If you want to approve these changes one by one, use `--fail-on warning`.
+
+How much this matters: we ran plumb on the last 200 changes of the default branch
+of four projects (January 2027). Without this distinction 208 of these 800
+changes were red (26.0%), with it 52 are (6.5%):
+
+| Red changes of 200 | without | with |
+|---|---|---|
+| Polly | 113 | 6 |
+| NUnit | 34 | 17 |
+| Bitwarden server | 29 | 15 |
+| FluentValidation | 32 | 14 |
+
 ### `nuget-package` in detail
 
 Compares package items (`PackageReference`, `PackageVersion`,

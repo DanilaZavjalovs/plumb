@@ -111,7 +111,7 @@ Two caveats. First, the FCA’s focus is AI used in business processes such as u
 - **Enforcement matters.** A check that runs only on a developer’s machine, or in a hook an agent can edit, can be bypassed. Enforce it server-side with branch protection.
 - **Evidence is unsigned today.** Anyone with write access to the artifact store could alter a record. Signed attestations are planned.
 - **Policy bootstrap.** If the policy file is introduced in the same change, Plumb falls back to the working-tree copy and records the source as worktree in the evidence, so reviewers can see it.
-- **Path rules are shallow.** risky-file and protected-path see which files changed, not what changed inside them. The NuGet rules read file contents; content-aware rules for C# are still to come.
+- **Path rules are shallow.** risky-file and protected-path see which files changed, not what changed inside them. The one exception: risky-file warns instead of failing if only versions were changed. The NuGet rules read file contents; content-aware rules for C# are still to come.
 - **Needs git history.** Shallow clones break merge-base detection.
 - **False positives are the main adoption risk.** Mitigation: warnings when unsure, scoped rules and measured dismissal rates.
 

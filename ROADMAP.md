@@ -32,6 +32,9 @@ stand-in for GitHub: it needs a published release.
   `assume-unchanged`, `skip-worktree`, sparse checkouts, filters and
   `core.fsmonitor`, which could tell git that nothing has changed. Nested repositories
   and changed submodules are reported as not checked (`nested-repo`).
+- ~~Less noise from `risky-file`~~ done: if only versions were changed in a
+  workflow, in `dotnet-tools.json` or in `Directory.Build.props`, it is a
+  warning. The README has the numbers from four open projects.
 - ~~Exit-code mapping for agent hooks~~ done for Claude Code
   (`examples/claude-code`).
 - ~~Release binaries~~ done: a tag builds a draft release for Linux, macOS (x64
