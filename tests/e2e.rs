@@ -1463,6 +1463,85 @@ fn whitespace_in_an_ef_migration_is_a_warning() {
     }
 }
 
+/// As in a cleanup of the whole project: the database gets the same.
+#[test]
+fn usings_and_comments_in_an_ef_migration_are_a_warning() {
+    let repo = ef_repo(&[INIT]);
+    let up = format!("{EF}/{INIT}.cs");
+    let text = ef_up(INIT, "CREATE TABLE T");
+    let using = "using Microsoft.EntityFrameworkCore.Migrations;\n";
+    let with_usings = format!("using System;\n{using}using static System.Math;\n");
+    for changed in [
+        text.replace(using, ""),
+        text.replace(using, &with_usings),
+        text.replace(
+            "namespace App.Data\n{\n",
+            "namespace App.Data\n{\n    using System;\n\n",
+        ),
+        format!("// Licensed to us.\n\n{text}"),
+        text.replace("class Init", "class /* the first */ Init"),
+        // And whitespace, as a formatter does it.
+        text.replace(using, "")
+            .replace("    ", "\t")
+            .replace('\n', "\r\n"),
+        text.replace(
+            "protected",
+            "/// <inheritdoc />\n#nullable disable\nprotected",
+        )
+        .replace("\n#nullable disable", ""),
+    ] {
+        assert_ne!(changed, text);
+        repo.write(&up, &changed);
+        let (code, report) = check_json(&repo);
+        let finding = only(&report, "migration-edited.usings-comments", "warning");
+        assert_eq!(finding["file"], up);
+        let text = message(finding);
+        assert!(
+            text.contains("only `using` directives or comments"),
+            "{text}"
+        );
+        assert_eq!(code, 0);
+    }
+}
+
+#[test]
+fn an_edit_next_to_a_changed_comment_in_an_ef_migration_is_an_error() {
+    let repo = ef_repo(&[INIT]);
+    let up = format!("{EF}/{INIT}.cs");
+    let text = ef_up(INIT, "CREATE TABLE T");
+    let sql = "migrationBuilder.Sql(\"CREATE TABLE T\");";
+    let edits = [
+        text.replace(sql, &format!("// {sql}")),
+        text.replace(sql, &format!("/* {sql} */")),
+        text.replace("TABLE T", "TABLE T // and more"),
+        text.replace("TABLE T", "TABLE T2")
+            .replace("using", "// a\nusing"),
+        text.replace(sql, &format!("using (Lock()) {sql}")),
+        text.replace(sql, &format!("using var l = Lock(); {sql}")),
+        text.replace("        protected", "#if NEVER\n        protected")
+            .replace("        }\n    }", "        }\n#endif\n    }"),
+        // plumb cannot read this, so it cannot tell.
+        format!("// a\n{}", text.replace("class", "clas s")),
+    ];
+    for changed in edits {
+        assert_ne!(changed, text);
+        repo.write(&up, &changed);
+        let (code, report) = check_json(&repo);
+        only(&report, "migration-edited", "error");
+        assert_eq!(code, 1);
+    }
+
+    // The same for a file that plumb could not read before.
+    let broken = text.replace("class", "clas s");
+    let repo = Repo::new(&[
+        (&up, &broken),
+        (&up.replace(".cs", ".Designer.cs"), &ef_designer(INIT)),
+    ]);
+    repo.branch("feature");
+    repo.write(&up, &format!("// a\n{broken}"));
+    only(&check_json(&repo).1, "migration-edited", "error");
+}
+
 #[test]
 fn a_changed_ef_designer_file_is_a_warning() {
     let repo = ef_repo(&[INIT]);

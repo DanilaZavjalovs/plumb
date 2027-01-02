@@ -75,6 +75,7 @@ const CODES: &[(&str, &[&str])] = &[
             "migration-edited.designer",
             "migration-edited.id",
             "migration-edited.renamed",
+            "migration-edited.usings-comments",
             "migration-edited.whitespace",
         ],
     ),

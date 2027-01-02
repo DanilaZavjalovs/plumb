@@ -323,6 +323,7 @@ only says that it is in the base branch.
 | moved or renamed, and what the tool goes by has changed | error |
 | moved or renamed, but what the tool goes by is the same | info |
 | only whitespace, line endings or the encoding were changed | warning |
+| EF Core: only `using` directives or comments were changed | warning |
 | EF Core: only the generated `.Designer.cs` was edited or deleted | warning |
 
 Never reported: `*ModelSnapshot.cs` (EF Core changes it with every migration),
@@ -338,8 +339,9 @@ Limits you should know about:
 
 - Migrations of EF6 and FluentMigrator, and Flyway migrations outside of
   `db/migration/` or with another prefix, are only checked if `paths` names them.
-- A changed `namespace` or comment counts as an edit, although EF Core does not
-  care about it.
+- A changed `namespace` counts as an edit, although EF Core does not care about
+  it. For Flyway and Prisma a changed comment is an edit too, because it changes
+  the checksum.
 - A Flyway or Prisma migration that was moved and edited at the same time is
   reported as deleted.
 
@@ -478,7 +480,8 @@ merge-base commit, or from your command line. A `[prove]` section that exists
 only in the working copy is not used, and the run ends with exit code 2.
 
 Your files, your index and your branches are not touched, and git hooks do not
-run. The worktrees are in the system's temporary folder. They are removed at the
+run. Filters of git do, because the tests may need the files of Git LFS. The
+worktrees are in the system's temporary folder. They are removed at the
 end, also after a timeout or Ctrl+C, and all processes that the tests have
 started are stopped. If plumb itself is killed, delete the folder
 `plumb-prove-*` there and run `git worktree prune`.

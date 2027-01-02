@@ -7,7 +7,7 @@
 
 mod assertions;
 mod branches;
-mod csharp;
+pub(super) mod csharp;
 mod gained;
 mod lost;
 mod methods;

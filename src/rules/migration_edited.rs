@@ -18,6 +18,7 @@
 //! |         | the folder above                                  | name      |
 //! | other   | `[migrations] paths` in the policy                | path      |
 
+use super::weakened_test::csharp;
 use super::Rule;
 use crate::finding::{Finding, Severity};
 use crate::git::{decode, ChangeSet, Status};
@@ -238,6 +239,8 @@ fn ef_id(text: &str) -> Option<String> {
 enum State {
     Same,
     Whitespace,
+    /// Only in `using` directives and comments, and perhaps whitespace.
+    UsingsComments,
     Edited,
     Gone,
 }
@@ -259,6 +262,18 @@ fn only_whitespace(old: &[u8], new: &[u8]) -> bool {
         text.chars().filter(|c| !c.is_whitespace()).collect()
     };
     solid(&old_text) == solid(&new_text)
+}
+
+/// Whether two versions of a C# file differ only in `using` directives,
+/// comments and whitespace.
+fn only_usings_or_comments(old: &[u8], new: &[u8]) -> Result<bool> {
+    let code = |bytes| csharp::code_only(&decode(bytes));
+    let (Some(old), Some(new)) = (code(old)?, code(new)?) else {
+        return Ok(false);
+    };
+    // Different letters of an old code page can look the same as text.
+    let is_clear = !old.contains(char::REPLACEMENT_CHARACTER);
+    Ok(is_clear && only_whitespace(old.as_bytes(), new.as_bytes()))
 }
 
 /// The content with `\n` as the line ending.
@@ -381,6 +396,20 @@ impl<'a> Changed<'a> {
         }
     }
 
+    /// Like [`Self::compare`], and looks for what is not code in C#.
+    fn compare_csharp(&self, old: &str, new: Option<&String>) -> Result<State> {
+        let state = self.compare(old, new)?;
+        if let (State::Edited, Some(new)) = (state, new) {
+            let versions = (self.changes.bytes_old(old)?, self.bytes_new(new)?);
+            if let (Some(old), Some(new)) = versions {
+                if only_usings_or_comments(&old, &new)? {
+                    return Ok(State::UsingsComments);
+                }
+            }
+        }
+        Ok(state)
+    }
+
     fn compare(&self, old: &str, new: Option<&String>) -> Result<State> {
         let Some(new) = new else {
             return Ok(State::Gone);
@@ -470,6 +499,19 @@ fn whitespace(migration: &Migration, file: &str, moved: Option<&String>) -> Find
     )
 }
 
+fn usings_comments(migration: &Migration, moved: Option<&String>) -> Finding {
+    finding(
+        "migration-edited.usings-comments",
+        Severity::Warning,
+        &migration.main,
+        None,
+        format!(
+            "{}; only `using` directives or comments were changed",
+            known(&migration.id, moved)
+        ),
+    )
+}
+
 fn renamed(migration: &Migration, new: &str, severity: Severity, effect: &str) -> Finding {
     finding(
         "migration-edited.renamed",
@@ -509,7 +551,7 @@ impl MigrationEdited {
         let moved = new.as_ref().filter(|new| *new != main);
         let result = match (changed.compare(main, new.as_ref())?, moved) {
             (State::Gone, _) => return Ok(Verdict::Deleted),
-            (State::Edited, _) => edited(migration, moved),
+            (State::Edited | State::UsingsComments, _) => edited(migration, moved),
             (State::Whitespace, _) => whitespace(migration, main, moved),
             (State::Same, None) => return Ok(Verdict::Silent),
             (State::Same, Some(new)) => {
@@ -552,7 +594,7 @@ impl MigrationEdited {
             .partition(|path| path.ends_with(DESIGNER));
 
         let new_main = changed.locate(main, home_main.first())?;
-        let main_state = changed.compare(main, new_main.as_ref())?;
+        let main_state = changed.compare_csharp(main, new_main.as_ref())?;
         let (new_designer, designer_state) = match designer {
             None => (None, State::Same),
             Some(old) => {
@@ -620,6 +662,7 @@ impl MigrationEdited {
                     format!("{start}, but its generated file `*{DESIGNER}` was {what}: it is not meant to be changed by hand"),
                 )
             }
+            (State::UsingsComments, _) => usings_comments(migration, moved),
             (State::Whitespace, _) => whitespace(migration, main, moved),
             (_, State::Whitespace) => whitespace(migration, designer.unwrap_or(main), moved),
             _ => match moved {

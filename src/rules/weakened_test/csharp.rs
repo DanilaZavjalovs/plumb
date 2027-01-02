@@ -104,6 +104,29 @@ fn tree(text: &str) -> Result<Tree> {
         .context("the C# parser gave no result")
 }
 
+/// The text without comments and `using` directives. Nothing if the parser does
+/// not understand all of it: then a comment could be something else.
+pub fn code_only(text: &str) -> Result<Option<String>> {
+    let tree = tree(text)?;
+    if tree.root_node().has_error() {
+        return Ok(None);
+    }
+    let (mut code, mut end) = (String::new(), 0);
+    walk(tree.root_node(), &mut |node| {
+        let is_code = !matches!(
+            node.kind(),
+            "comment" | "documentation_comment" | "using_directive"
+        );
+        if !is_code {
+            code.push_str(&text[end..node.start_byte()]);
+            end = node.end_byte();
+        }
+        is_code
+    });
+    code.push_str(&text[end..]);
+    Ok(Some(code))
+}
+
 /// A text that could be parsed.
 struct Parsed {
     /// Without directives and without the branches in `unread`. Everything
@@ -836,6 +859,19 @@ mod tests {
         let file = parse(text).unwrap();
         assert_eq!(file.broken, None, "{text}");
         file.tests
+    }
+
+    #[test]
+    fn code_is_what_is_left_without_comments_and_usings() {
+        let text = "// a\nglobal using A;\nusing B = C.D; /* b */\nclass E\n{\n    /// <c/>\n    string f = \"// using G;\"; // d\n}\n";
+        let code = code_only(text).unwrap().unwrap();
+        let solid: String = code.split_whitespace().collect();
+        assert_eq!(solid, "classE{stringf=\"//usingG;\";}");
+        // What is in no branch of the compiler stays as it is.
+        let directives = "#if X\n// a\n#endif\nclass A { }\n";
+        let code = code_only(directives).unwrap().unwrap();
+        assert!(code.contains("#if X") && code.contains("#endif"), "{code}");
+        assert_eq!(code_only("class {").unwrap(), None);
     }
 
     /// The only test in a class with this text.
