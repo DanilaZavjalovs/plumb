@@ -23,7 +23,8 @@ warning[nuget-package] src/Shop.csproj:4  #c8403707
 
 One program. No LLM, no network, nothing leaves your machine. Every finding comes
 from a [rule you can read](#rules), and the same change always gives the same
-answer. `plumb check` only reads; it never runs code of your project.
+answer. `plumb check` only reads. It runs no code of your project, and no command
+that is set in the configuration of git, such as a filter or a hook.
 
 ## Install
 
@@ -234,11 +235,26 @@ Some changes never appear in `git status` or in a review. plumb looks for them:
 | a file is marked `assume-unchanged` or `skip-worktree` and differs from what git has | every rule checks it like any other change, and the message names the mark |
 | a sparse checkout leaves a changed file out of the working tree | the version in the index is checked |
 | `core.fsmonitor` names a command that tells git which files have changed | the command is not run, and git compares every file itself |
+| `.gitattributes` gives a file a filter (`filter.*.clean` or `filter.*.process`), which could tell git that nothing has changed | the filter is not run, also not in a nested repository. The file is compared as it is on disk, even if git has already noted it as unchanged, and the message names the filter |
+| a file is in Git LFS | its size and SHA-256 are compared with the pointer that git has, without running Git LFS |
 | a new folder is a git repository of its own, or a submodule has changed, even with `ignore = all` in `.gitmodules` | warning: what is in it was not checked |
 | an ignored folder is a git repository of its own | info: what is in it was not checked |
 
 An ignored directory such as `node_modules/`, `bin/` or `obj/` is not searched,
-and other ignored files are not reported. Your index is never modified.
+and other ignored files are not reported. Your index is never modified, and no
+hook of git runs.
+
+Limits you should know about:
+
+- Like git, plumb takes a file for unchanged if it has the size and the time that
+  the index has for it. Only files with a filter are read all the same. Whoever
+  can write to `.git` can make the index wrong, so for a change that you do not
+  trust run plumb on a fresh clone, as in CI.
+- Files of Git LFS are large. If git has noted one as unchanged and its size is
+  the one in the pointer, it is not read again.
+- plumb cannot switch off a filter with `=` in its name. The run then ends with
+  exit code 2.
+- A mark such as `assume-unchanged` is not looked for in a nested repository.
 
 ### `nuget-package` in detail
 

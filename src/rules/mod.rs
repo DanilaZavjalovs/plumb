@@ -137,6 +137,12 @@ pub fn run_all(changes: &ChangeSet, loaded: &LoadedPolicy) -> Result<Vec<Finding
                 " (`git status` does not show this change: the file is marked {flag})"
             ));
         }
+        if let Some(name) = changes.filtered.get(&f.file) {
+            f.message.push_str(&format!(
+                " (plumb does not run the git filter `{}` of this file, so the difference can come from it)",
+                name.escape_debug()
+            ));
+        }
     }
     findings.sort_by(|a, b| {
         b.severity

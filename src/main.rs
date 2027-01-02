@@ -1,3 +1,4 @@
+mod filters;
 mod finding;
 mod git;
 mod markdown;

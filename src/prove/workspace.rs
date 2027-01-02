@@ -1,7 +1,7 @@
 //! Temporary git worktrees with the state to be tested. The user's working
 //! copy and index are only read.
 
-use crate::git::{git, ChangeSet, ChangedFile, Status, NO_GIT};
+use crate::git::{git, private_folder, ChangeSet, ChangedFile, Status, NO_GIT};
 use anyhow::{bail, ensure, Context, Result};
 use std::fs;
 use std::io::ErrorKind;
@@ -28,13 +28,11 @@ impl<'a> Workspace<'a> {
         let context = || format!("cannot create {}", folder.display());
         // Fails if there is anything with this name.
         private_folder().create(&folder).with_context(context)?;
-        let workspace = Workspace {
+        Ok(Workspace {
             root,
-            folder: folder.clone(),
+            folder,
             worktrees: Vec::new(),
-        };
-        workspace.folder("no-hooks")?;
-        Ok(workspace)
+        })
     }
 
     /// Creates an empty folder.
@@ -49,9 +47,7 @@ impl<'a> Workspace<'a> {
     }
 
     fn git(&self, args: &[&str]) -> Result<()> {
-        // `git worktree add` runs the hook `post-checkout`, which is code.
-        let hooks = format!("core.hooksPath={}", self.folder.join("no-hooks").display());
-        let mut cmd = git(Some(self.root), &[&["-c", &hooks], args].concat());
+        let mut cmd = git(Some(self.root), args);
         // In a git hook this names the user's index, and `worktree add` would
         // write to it.
         cmd.env_remove("GIT_INDEX_FILE");
@@ -116,20 +112,6 @@ impl<'a> Workspace<'a> {
             let _ = self.git(&args);
         }
     }
-}
-
-/// On Windows the temporary folder already belongs to one user.
-#[cfg(windows)]
-fn private_folder() -> fs::DirBuilder {
-    fs::DirBuilder::new()
-}
-
-#[cfg(unix)]
-fn private_folder() -> fs::DirBuilder {
-    use std::os::unix::fs::DirBuilderExt;
-    let mut builder = fs::DirBuilder::new();
-    builder.mode(0o700);
-    builder
 }
 
 impl Drop for Workspace<'_> {

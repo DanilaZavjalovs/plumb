@@ -29,7 +29,8 @@ stand-in for GitHub: it needs a published release.
   `master`).
 - ~~`git::show` no longer treats every git failure as "file absent"~~ done.
 - ~~Changes that git does not show~~ done: ignored risky files,
-  `assume-unchanged`, `skip-worktree`, sparse checkouts. Nested repositories
+  `assume-unchanged`, `skip-worktree`, sparse checkouts, filters and
+  `core.fsmonitor`, which could tell git that nothing has changed. Nested repositories
   and changed submodules are reported as not checked (`nested-repo`).
 - ~~Exit-code mapping for agent hooks~~ done for Claude Code
   (`examples/claude-code`).

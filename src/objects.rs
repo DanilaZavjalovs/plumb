@@ -16,7 +16,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 /// What git has for a path.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,7 +67,7 @@ impl Objects {
     pub fn read(&self, root: &Path, id: &str) -> Result<Vec<u8>> {
         let mut slot = self.batch.borrow_mut();
         if slot.is_none() {
-            *slot = Some(Batch::start(root)?);
+            *slot = Some(Batch::start(git(Some(root), &["cat-file", "--batch"]))?);
         }
         let content = slot.as_mut().expect("started above").read(id);
         if content.is_err() {
@@ -114,15 +114,15 @@ fn parse_entries_z(output: &str, entry: impl Fn(&[&str]) -> Option<Entry>) -> Li
 /// is one short line, so neither side can end up waiting for the other. Error
 /// output is not captured, because a full third pipe could block git.
 #[derive(Debug)]
-struct Batch {
+pub struct Batch {
     process: Child,
     /// `None` only while the process is being ended.
     pipes: Option<(ChildStdin, BufReader<ChildStdout>)>,
 }
 
 impl Batch {
-    fn start(root: &Path) -> Result<Self> {
-        let mut process = git(Some(root), &["cat-file", "--batch"])
+    pub fn start(mut command: Command) -> Result<Self> {
+        let mut process = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -136,7 +136,7 @@ impl Batch {
 
     /// The answer is `ID SPACE TYPE SPACE SIZE LF CONTENT LF`, or
     /// `ID SPACE missing LF`.
-    fn read(&mut self, id: &str) -> Result<Vec<u8>> {
+    pub fn read(&mut self, id: &str) -> Result<Vec<u8>> {
         let failed = || format!("`git cat-file --batch` failed to read object {id}");
         let (input, output) = self.pipes.as_mut().with_context(failed)?;
         input
